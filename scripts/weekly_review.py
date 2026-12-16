@@ -214,7 +214,7 @@ Do this:
 3. Return the full revised prompt. Rules for it:
    - Every block between a line "<<<LOCKED" and a line "LOCKED>>>" must be copied
      back byte-for-byte, including the marker lines.
-   - Keep anything that looks like a template variable ({{...}}) unchanged.
+   - Keep placeholders such as __TOPIC__ or {{...}} exactly unchanged.
    - Do not change the output format, field names or language (English).
    - If nothing should change, return the prompt unchanged.
 
@@ -254,8 +254,9 @@ def validate(old, new):
         return "empty prompt"
     if locked_blocks(old) != locked_blocks(new):
         return "a LOCKED block was changed or removed"
-    if sorted(set(re.findall(r"\{\{.*?\}\}", old))) != sorted(set(re.findall(r"\{\{.*?\}\}", new))):
-        return "template variables ({{...}}) changed"
+    var = r"\{\{.*?\}\}|__[A-Z]+__"
+    if sorted(set(re.findall(var, old))) != sorted(set(re.findall(var, new))):
+        return "template placeholders ({{...}} or __TOPIC__) changed"
     ratio = len(new) / max(len(old), 1)
     if not 0.7 <= ratio <= 1.3:
         return f"length changed too much (x{ratio:.2f})"
