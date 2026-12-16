@@ -46,32 +46,45 @@ for sc in scenes:
     sc.setdefault("duration", 12)
     sc["text"] = clean_text(sc.get("text", ""))
 
-# --- engagement question (optional) ---------------------------------------
-# If Make sends "question", it becomes its own closing scene (spoken by tts.py,
-# shown centered by render.py) and is appended to the caption/description.
-# Without "question" the job is built exactly as before.
+# --- closing question ------------------------------------------------------
+# The Gemini prompt makes scene4 an open-ended question ending with
+# "Tell me in the comments." That last scene is flagged as the CTA, so
+# render.py shows it centered/boxed and tts.py holds it on screen a moment.
+# If Make ever sends a separate "question" field instead, it is added as its
+# own closing scene. In the caption, the question and the follow line are
+# moved onto their own lines at the very end (Gemini must return one line).
 FOLLOW_LINE = "Follow for a new unsolved mystery every day."
+OLD_SUBSCRIBE_LINE = "Subscribe for a new unsolved mystery every day."  # pre-Dec-2026 prompt
 CTA_SECONDS = 4  # provisional; tts.py replaces it with the real speech length
 
 question = clean_text(payload.get("question", ""))
+last = scenes[-1]
 if question:
-    last = scenes[-1]
-    # If Gemini also put the question at the end of the last scene, drop it
-    # there so it is not spoken twice.
     if last["text"].lower().endswith(question.lower()):
         last["text"] = last["text"][: -len(question)].rstrip()
-    scenes.append({
-        "text": question,
-        "clip": last.get("clip"),
-        "duration": CTA_SECONDS,
-        "cta": True,
-    })
+    if last["text"]:
+        scenes.append({"text": question, "clip": last.get("clip"),
+                       "duration": CTA_SECONDS, "cta": True})
+    else:
+        last["text"], last["cta"] = question, True
+elif "?" in last["text"]:
+    question = last["text"]
+    last["cta"] = True
 
-caption = (payload.get("caption") or "").rstrip()
-if question and question.lower() not in caption.lower():
-    caption = f"{caption}\n\n{question}".strip()
-if question and FOLLOW_LINE.lower() not in caption.lower():
-    caption = f"{caption}\n{FOLLOW_LINE}".strip()
+
+def tidy_caption(caption, question):
+    """End the caption with: question, newline, follow line (each once)."""
+    caption = caption or ""
+    for piece in (question, FOLLOW_LINE, OLD_SUBSCRIBE_LINE if question else ""):
+        if piece:
+            caption = re.sub(r"\s*" + re.escape(piece), " ", caption, flags=re.I)
+    caption = re.sub(r"[ \t]+", " ", caption).strip()
+    if question:
+        caption = f"{caption}\n\n{question}\n{FOLLOW_LINE}".strip()
+    return caption
+
+
+caption = tidy_caption(payload.get("caption"), question)
 
 music_dir = Path("music")
 tracks = sorted(music_dir.glob("*.mp3")) if music_dir.exists() else []
