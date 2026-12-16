@@ -35,6 +35,7 @@ def ensure_edge_tts():
         subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "edge-tts"], check=True)
 
 PAD = 0.2  # seconds of silence after each scene's speech
+CTA_HOLD = 1.5  # extra seconds the closing question stays on screen
 DEFAULT_VOICE = "en-US-ChristopherNeural"  # warm, deep narrator (fits the brand)
 DEFAULT_RATE = "+0%"
 
@@ -97,6 +98,10 @@ def main():
             tts_scene(text, mp3, voice, rate)
         dur = ffprobe_dur(mp3)
         sc["duration"] = round(dur + PAD, 2)  # scene lasts as long as its narration
+        if sc.get("cta") and i == len(scenes) - 1:
+            # closing question: keep it on screen a moment after it is spoken.
+            # Safe because it is the last scene; render.py pads audio with silence.
+            sc["duration"] = round(sc["duration"] + CTA_HOLD, 2)
         parts.append(mp3)
         print(f"[tts] scene {i}: {dur:.2f}s speech -> scene {sc['duration']}s")
 
