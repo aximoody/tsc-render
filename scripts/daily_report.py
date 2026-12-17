@@ -138,10 +138,19 @@ def facebook():
         return None
     sys.path.insert(0, str(ROOT / "scripts"))
     from weekly_review import fetch_facebook, fb_plays, fb_sum  # noqa: E402
-    fb = fetch_facebook(30)
-    reels = []
+    fb = fetch_facebook(60)
+    print("[report] FB insight metrics:", sorted({k for v in fb["reels"] for k in v["insights"]}))
+    reels, watch_s = [], 0.0
+    cutoff = (dt.date.today() - dt.timedelta(days=30)).isoformat()
     for v in fb["reels"]:
         m = v["insights"]
+        total = m.get("post_video_view_time")  # ms, all views
+        if isinstance(total, (int, float)):
+            watch_s += total / 1000
+        elif isinstance(m.get("post_video_avg_time_watched"), (int, float)) and fb_plays(v):
+            watch_s += m["post_video_avg_time_watched"] / 1000 * fb_plays(v)
+        if v["published"] < cutoff:
+            continue
         avg = m.get("post_video_avg_time_watched")
         reels.append({"published": v["published"], "title": v["title"], "url": v.get("url"),
                       "plays": fb_plays(v), "reach": m.get("post_impressions_unique"),
@@ -150,7 +159,37 @@ def facebook():
                       "reactions": fb_sum(m.get("post_video_likes_by_reaction_type")),
                       "follows": m.get("post_video_followers")})
     reels.sort(key=lambda r: r["published"], reverse=True)
-    return {"followers": fb.get("followers"), "reels": reels}
+    return {"followers": fb.get("followers"), "reels": reels,
+            "watch_min_60d": round(watch_s / 60)}
+
+
+MONEY = ROOT / "state" / "fb_followers.jsonl"
+GOAL_FOLLOWERS, GOAL_MINUTES = 5000, 60000  # Facebook in-stream ads: 5k followers + 60k min / 60 days
+
+
+def monetization(fb):
+    """Progress towards Facebook's ad-revenue thresholds, with a simple ETA."""
+    rows = [json.loads(x) for x in MONEY.read_text().splitlines()] if MONEY.exists() else []
+    rows = [r for r in rows if r["date"] != TODAY] + [
+        {"date": TODAY, "followers": fb["followers"], "watch_min_60d": fb["watch_min_60d"]}]
+    MONEY.write_text("".join(json.dumps(r) + "\n" for r in rows[-400:]))
+    f, w = fb["followers"] or 0, fb["watch_min_60d"]
+    out = [f"\n**Para kazanma yolu (Facebook reklam şartı: {GOAL_FOLLOWERS:,} takipçi + "
+           f"60 günde {GOAL_MINUTES:,} dk izlenme):**",
+           f"- Takipçi: {f:,} / {GOAL_FOLLOWERS:,} (%{100 * f // GOAL_FOLLOWERS})",
+           f"- İzlenme süresi (son 60 gün): {w:,} / {GOAL_MINUTES:,} dk (%{100 * w // GOAL_MINUTES})"]
+    old = next((r for r in rows if r["date"] <= (dt.date.fromisoformat(TODAY)
+                                                - dt.timedelta(days=7)).isoformat()), None)
+    if old is None and len(rows) > 1:
+        old = rows[0]
+    if old and old["date"] != TODAY:
+        days = (dt.date.fromisoformat(TODAY) - dt.date.fromisoformat(old["date"])).days
+        per_day = (f - (old["followers"] or 0)) / days
+        eta = (f"~{int((GOAL_FOLLOWERS - f) / per_day)} gün" if per_day > 0 else "hesaplanamıyor (büyüme yok)")
+        out.append(f"- Günlük takipçi artışı: {per_day:+.1f} → bu hızla takipçi hedefi: {eta}")
+    else:
+        out.append("- Büyüme hızı ve tahmini süre birkaç günlük veriden sonra hesaplanacak.")
+    return out
 
 
 # ---------------------------------------------------------------- checks
@@ -312,6 +351,10 @@ def main():
         for r in fb["reels"][:7]:
             stats.append(f"- {r['published']} · {r['plays']} / {r['avg_watch_s']} / {r['follows']} · "
                          f"{(r['title'] or '')[:60]}")
+        try:
+            stats += monetization(fb)
+        except Exception as e:
+            stats.append(f"\n⚠️ Para kazanma takibi hesaplanamadı: {e}")
     analysis, les, exp, queue = "", [], "", []
     try:
         analysis, les, exp, queue = review(vids, fb)

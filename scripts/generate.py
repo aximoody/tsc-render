@@ -61,6 +61,19 @@ def todays_topic():
     return topics[day % len(topics)]
 
 
+def ig_hashtags(tags, caption, limit=8):
+    """'Lost City, Ancient Mystery' -> '#LostCity #AncientMystery' (only Instagram uses it).
+    Skips tags already present in the caption; Instagram allows max 30 hashtags."""
+    have = {h.lower() for h in re.findall(r"#(\w+)", caption)}
+    parts = tags if isinstance(tags, list) else str(tags).split(",")
+    out = []
+    for t in parts:
+        h = "".join(w[:1].upper() + w[1:] for w in re.findall(r"[A-Za-z0-9]+", str(t)))
+        if h and h.lower() not in have and h.lower() not in {o.lower() for o in out}:
+            out.append(h)
+    return " ".join("#" + h for h in out[:limit])
+
+
 def gemini(prompt_text):
     """Ask Gemini; on overload/outage fall back to a lighter free model."""
     main = os.environ.get("GEMINI_MODEL", "").strip() or "gemini-2.5-flash"
@@ -207,7 +220,8 @@ def main():
         scenes.append({"text": d[f"scene{i + 1}"], "clip": link, "duration": 6})
         print(f"[gen] scene {i + 1}: '{q}' -> clip {clip_id(link)}")
 
-    payload = {"title": d["title"], "caption": d["description"], "hashtags": d["tags"],
+    payload = {"title": d["title"], "caption": d["description"],
+               "hashtags": ig_hashtags(d["tags"], d["description"]),
                "scenes": scenes}
     Path("payload.json").write_text(json.dumps(payload, indent=2))
     Path("script.json").write_text(json.dumps({"topic": topic, **d}, indent=2))
