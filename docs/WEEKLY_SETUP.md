@@ -4,7 +4,12 @@ Her pazartesi 08:17'de (Türkiye saati) `weekly-optimize` workflow'u çalışır
 YouTube verisini çeker, Gemini'ye analiz ettirir ve bir **Pull Request** açar.
 Sen merge etmeden canlı akışta hiçbir şey değişmez.
 
-Gereken 4 secret: `YT_CLIENT_ID`, `YT_CLIENT_SECRET`, `YT_REFRESH_TOKEN`, `GEMINI_API_KEY`.
+Gereken secret'lar:
+- `GEMINI_API_KEY` (zorunlu)
+- YouTube için: `YT_CLIENT_ID`, `YT_CLIENT_SECRET`, `YT_REFRESH_TOKEN`
+- Facebook için: `FB_PAGE_ID`, `FB_PAGE_TOKEN`
+
+YouTube ya da Facebook'tan biri bağlı olsa da çalışır.
 
 > Şifreleri ve token'ları sohbete yapıştırma. Hepsi doğrudan GitHub secrets'a girilecek.
 
@@ -110,13 +115,35 @@ LOCKED>>>
 
 Gemini bu blokları bozarsa öneri reddedilir ve PR'a yalnızca rapor eklenir. Böylece Make'in okuduğu format hiçbir zaman kırılmaz.
 
-## Sonraki adım: Facebook Page Insights (planlanan)
+## Facebook Reels verisi (FB_PAGE_ID + FB_PAGE_TOKEN)
 
-YouTube döngüsü oturduktan sonra:
-1. developers.facebook.com'da bir Meta uygulaması oluşturulacak.
-   Gereken izinler: `pages_read_engagement` ve `read_insights`.
-2. Graph API Explorer üzerinden sayfanın süresiz **Page access token**'ı alınacak.
-   Secret adı: `FB_PAGE_TOKEN`. Sayfa kimliği de `FB_PAGE_ID` olarak eklenecek.
-3. `weekly_review.py` dosyasına bir `fetch_facebook()` fonksiyonu eklenecek.
-   Bu fonksiyon `/{page-id}/videos` ve `/{video-id}/video_insights` uç noktalarından izlenme, ortalama izlenme süresi ve tepkileri çekecek.
-4. Gemini'ye iki platform yan yana verilecek. Prompt'un hangi platform için optimize edileceği rapor üzerinden kararlaştırılacak.
+Yalnızca Facebook bağlıysa da çalışır. YouTube kurulmadan önce de yapılabilir.
+
+1. **developers.facebook.com** adresine Facebook sayfasının yöneticisi olan hesapla gir.
+   Sağ üstteki **My Apps**'e, ardından **Create App**'e bas.
+2. Kullanım amacı (use case) olarak **Other**'ı seç, **Next**'e bas. Tür olarak **Business**'ı seç, **Next**'e bas.
+   App name olarak `tsc-insights` yaz ve **Create app**'e bas. Şifre sorarsa gir.
+3. **developers.facebook.com/tools/explorer** adresini (Graph API Explorer) aç. Sağ panelde:
+   - **Meta App**: `tsc-insights`
+   - **User or Page**: **Get User Access Token**
+   - **Permissions** altındaki **Add a Permission** ile şu üç izni ekle:
+     `pages_show_list`, `pages_read_engagement`, `read_insights`
+   - **Generate Access Token**'a bas. Açılan pencerede **TheSecretCodex** sayfasını seç ve izin ver.
+4. Token kutusunun solundaki mavi **ⓘ** simgesine bas, ardından **Open in Access Token Tool**'a bas.
+   Açılan sayfanın en altındaki **Extend Access Token** düğmesine bas ve çıkan uzun token'ı kopyala.
+5. Graph API Explorer'a geri dön. Kopyaladığın uzun token'ı üstteki **Access Token** kutusuna yapıştır.
+   Sorgu kutusuna `me/accounts` yaz ve **Submit**'e bas.
+6. Sonuçta sayfanın satırında iki değer görünür:
+   - `"id"`: bu değer **FB_PAGE_ID** olacak
+   - `"access_token"`: bu değer **FB_PAGE_TOKEN** olacak. Uzun token'dan türetildiği için süresi dolmaz.
+7. Kontrol için **developers.facebook.com/tools/debug/accesstoken** adresine git, FB_PAGE_TOKEN değerini yapıştır ve **Debug**'a bas.
+   "Expires" satırında **Never** yazmalı.
+8. GitHub'da F adımındaki gibi iki secret ekle: `FB_PAGE_ID` ve `FB_PAGE_TOKEN`.
+
+> Uygulamayı yayına almana (Live) gerek yok. Sen uygulamanın yöneticisi olduğun için Development modunda da çalışır.
+
+## İlk raporu hemen almak
+
+**Actions** sekmesine gir. Soldan **weekly-optimize**'ı seç, **Run workflow**'a bas, ardından tekrar **Run workflow**'a bas.
+Çalışma bitince sayfanın altındaki **weekly-report** dosyasında rapor yer alır.
+"Open a PR" kutusu işaretliyse rapor ayrıca bir PR olarak da açılır.
