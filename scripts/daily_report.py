@@ -169,20 +169,6 @@ MONEY = ROOT / "state" / "fb_followers.jsonl"
 GOAL_FOLLOWERS, GOAL_VIEWS28 = 10000, 150000
 
 
-def views_28d(fb_reels_raw=None):
-    """Page unique views (reach) over 28 days; None if the metric is not available."""
-    sys.path.insert(0, str(ROOT / "scripts"))
-    from weekly_review import fb_get  # noqa: E402
-    try:
-        res = fb_get(f"{os.environ['FB_PAGE_ID']}/insights", metric="page_impressions_unique",
-                     period="days_28")
-        vals = res["data"][0]["values"]
-        return int(vals[-1]["value"])
-    except Exception as e:
-        print(f"[report] page_impressions_unique unavailable: {e}")
-        return None
-
-
 def monetization(fb):
     """Progress towards Facebook's ad-revenue thresholds, with a simple ETA."""
     rows = [json.loads(x) for x in MONEY.read_text().splitlines()] if MONEY.exists() else []
@@ -190,12 +176,9 @@ def monetization(fb):
         {"date": TODAY, "followers": fb["followers"], "watch_min_60d": fb["watch_min_60d"]}]
     MONEY.write_text("".join(json.dumps(r) + "\n" for r in rows[-400:]))
     f = fb["followers"] or 0
-    v = views_28d()
-    if v is None:  # fallback: total reel plays of the last 28 days
-        cut = (dt.date.fromisoformat(TODAY) - dt.timedelta(days=28)).isoformat()
-        v, label = sum(r["plays"] or 0 for r in fb["reels"] if r["published"] >= cut), "oynatma (yaklaşık)"
-    else:
-        label = "tekil görüntüleme"
+    # page-level unique views are no longer in the Graph API; reel plays are the closest proxy
+    cut = (dt.date.fromisoformat(TODAY) - dt.timedelta(days=28)).isoformat()
+    v, label = sum(r["plays"] or 0 for r in fb["reels"] if r["published"] >= cut), "oynatma (yaklaşık)"
     rows[-1]["views_28d"] = v
     MONEY.write_text("".join(json.dumps(r) + "\n" for r in rows[-400:]))
     out = [f"\n**Para kazanma yolu (Facebook \"İçeriklerden Para Kazanma\" bekleme listesi, 6 şarttan 4'ü tamam):**",
