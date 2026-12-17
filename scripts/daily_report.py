@@ -295,6 +295,7 @@ CURRENT QUEUE:
 Respond with ONLY raw JSON:
 {{"report_tr": "Turkish, for the owner, as SHORT markdown bullets (no headings, no tables): exactly 4 bullets starting with these bold labels: **Dünkü video:** ..., **Örüntü:** ..., **Değiştirdiğim:** ..., **Onayın gereken:** ... ('Yok' if nothing needs the owner). Each bullet max 2 short sentences; use concrete numbers.",
   "lessons": ["..."],
+  "lessons_tr": ["the same lessons, same order, translated to short Turkish"],
   "experiment": "...",
   "topic_queue": ["...", "..."]}}"""
 
@@ -330,10 +331,16 @@ def review(vids, fb=None):
          if str(x).strip()]
     usedl = {u.lower() for u in used_topics(vids)}
     q = [x for x in dict.fromkeys(q) if x.lower() not in usedl][:QUEUE_LEN]
+    tr = [re.sub(r"\s+", " ", str(x)).strip() for x in d.get("lessons_tr", [])]
+    global LESSONS_TR
+    LESSONS_TR = tr[:len(les)] if len(tr) >= len(les) else []
     return str(d.get("report_tr", "")).strip(), les, exp, q
 
 
 # ---------------------------------------------------------------- main
+LESSONS_TR = []
+
+
 def render(ok, lines, vids, fb, money, analysis, les, exp, queue):
     d = dt.date.fromisoformat(TODAY)
     aylar = "Oca Şub Mar Nis May Haz Tem Ağu Eyl Eki Kas Ara".split()
@@ -391,7 +398,7 @@ def render(ok, lines, vids, fb, money, analysis, les, exp, queue):
         out += ["### 🧠 Analiz", "", analysis, ""]
     if les:
         out += ["### 🛠️ Yarının videosuna uygulanan dersler", ""]
-        out += [f"{i + 1}. {x}" for i, x in enumerate(les)]
+        out += [f"{i + 1}. {x}" for i, x in enumerate(LESSONS_TR or les)]
         if exp:
             out += ["", f"🧪 **Deney:** {exp}"]
         out.append("")
