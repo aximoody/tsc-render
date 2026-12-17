@@ -62,7 +62,20 @@ def todays_topic():
 
 
 def gemini(prompt_text):
-    model = os.environ.get("GEMINI_MODEL", "").strip() or "gemini-2.5-flash"
+    """Ask Gemini; on overload/outage fall back to a lighter free model."""
+    main = os.environ.get("GEMINI_MODEL", "").strip() or "gemini-2.5-flash"
+    fallback = os.environ.get("GEMINI_FALLBACK_MODEL", "").strip() or "gemini-3.5-flash-lite"
+    last = None
+    for model in dict.fromkeys([main, fallback]):
+        try:
+            return _gemini_call(model, prompt_text)
+        except RuntimeError as e:
+            last = e
+            print(f"[gen] {model} unavailable ({e}); trying fallback")
+    raise SystemExit(f"[gen] Gemini failed on all models: {last}")
+
+
+def _gemini_call(model, prompt_text):
     url = (f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?"
            + urllib.parse.urlencode({"key": os.environ["GEMINI_API_KEY"]}))
     body = json.dumps({
@@ -76,18 +89,18 @@ def gemini(prompt_text):
                 resp = json.loads(r.read())
             return resp["candidates"][0]["content"]["parts"][0]["text"]
         except urllib.error.HTTPError as e:
-            detail = e.read().decode(errors="replace")[:500]
+            detail = e.read().decode(errors="replace")[:300]
             if e.code in (429, 500, 503) and attempt < 3:
-                print(f"[gen] Gemini HTTP {e.code}, retrying in {20 * (attempt + 1)}s")
+                print(f"[gen] {model} HTTP {e.code}, retrying in {20 * (attempt + 1)}s")
                 time.sleep(20 * (attempt + 1))
                 continue
-            raise SystemExit(f"[gen] Gemini HTTP {e.code}: {detail}")
+            raise RuntimeError(f"HTTP {e.code}: {detail}")
         except (TimeoutError, urllib.error.URLError) as e:
             if attempt < 3:
-                print(f"[gen] Gemini network error ({e}), retrying")
+                print(f"[gen] {model} network error ({e}), retrying")
                 time.sleep(10)
                 continue
-            raise SystemExit(f"[gen] Gemini unreachable: {e}")
+            raise RuntimeError(f"unreachable: {e}")
 
 
 def parse(raw):
