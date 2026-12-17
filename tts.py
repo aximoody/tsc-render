@@ -55,6 +55,21 @@ def silence(out_mp3, seconds):
         capture_output=True, check=True)
 
 
+def trim_leading_silence(mp3):
+    """Cut the silence edge-tts puts before the first word, so the voice starts
+    right away. Duration is measured afterwards, so captions stay in sync.
+    On any ffmpeg problem the original file is kept."""
+    tmp = mp3 + ".trim.mp3"
+    p = subprocess.run(
+        ["ffmpeg", "-y", "-i", mp3, "-af",
+         "silenceremove=start_periods=1:start_threshold=-50dB:start_silence=0.03",
+         "-c:a", "libmp3lame", tmp], capture_output=True)
+    if p.returncode == 0 and Path(tmp).exists() and ffprobe_dur(tmp) > 0.3:
+        os.replace(tmp, mp3)
+    elif Path(tmp).exists():
+        os.remove(tmp)
+
+
 def tts_scene(text, out_mp3, voice, rate):
     """Synthesize one scene to out_mp3 with edge-tts; retry once on a hiccup."""
     last = None
@@ -96,6 +111,7 @@ def main():
             silence(mp3, 0.8)  # keep scene indexing aligned
         else:
             tts_scene(text, mp3, voice, rate)
+            trim_leading_silence(mp3)
         dur = ffprobe_dur(mp3)
         sc["duration"] = round(dur + PAD, 2)  # scene lasts as long as its narration
         if sc.get("cta") and i == len(scenes) - 1:
