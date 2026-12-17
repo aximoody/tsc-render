@@ -296,6 +296,7 @@ Respond with ONLY raw JSON:
 {{"report_tr": "Turkish, for the owner, as SHORT markdown bullets (no headings, no tables): exactly 4 bullets starting with these bold labels: **Dünkü video:** ..., **Örüntü:** ..., **Değiştirdiğim:** ..., **Onayın gereken:** ... ('Yok' if nothing needs the owner). Each bullet max 2 short sentences; use concrete numbers.",
   "lessons": ["..."],
   "lessons_tr": ["the same lessons, same order, translated to short Turkish"],
+  "experiment_tr": "the experiment translated to Turkish",
   "experiment": "...",
   "topic_queue": ["...", "..."]}}"""
 
@@ -332,13 +333,16 @@ def review(vids, fb=None):
     usedl = {u.lower() for u in used_topics(vids)}
     q = [x for x in dict.fromkeys(q) if x.lower() not in usedl][:QUEUE_LEN]
     tr = [re.sub(r"\s+", " ", str(x)).strip() for x in d.get("lessons_tr", [])]
-    global LESSONS_TR
+    global LESSONS_TR  # noqa: PLW0603
     LESSONS_TR = tr[:len(les)] if len(tr) >= len(les) else []
+    global EXPERIMENT_TR
+    EXPERIMENT_TR = re.sub(r"\s+", " ", str(d.get("experiment_tr", ""))).strip()
     return str(d.get("report_tr", "")).strip(), les, exp, q
 
 
 # ---------------------------------------------------------------- main
 LESSONS_TR = []
+EXPERIMENT_TR = ""
 
 
 def render(ok, lines, vids, fb, money, analysis, les, exp, queue):
@@ -398,9 +402,9 @@ def render(ok, lines, vids, fb, money, analysis, les, exp, queue):
         out += ["### 🧠 Analiz", "", analysis, ""]
     if les:
         out += ["### 🛠️ Yarının videosuna uygulanan dersler", ""]
-        out += [f"{i + 1}. {x}" for i, x in enumerate(LESSONS_TR or les)]
+        out += [f"- {x}" for x in (LESSONS_TR or les)]
         if exp:
-            out += ["", f"🧪 **Deney:** {exp}"]
+            out += ["", f"🧪 **Deney:** {EXPERIMENT_TR or exp}"]
         out.append("")
     if queue:
         out += ["### 📅 Sıradaki konular", "", "| Gün | Konu |", "|:---:|---|"]
