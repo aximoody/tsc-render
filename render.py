@@ -125,6 +125,7 @@ ScaledBorderAndShadow: yes
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Main,{font},74,&H00E8D28C,&H000000FF,&H00202020,&H90000000,1,0,0,0,100,100,1,0,1,5,3,2,90,90,260,1
+Style: Question,{font},88,&H00FFFFFF,&H000000FF,&H00202020,&HA0000000,1,0,0,0,100,100,1,0,3,18,0,5,80,80,0,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -135,8 +136,14 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         dur = float(sc["duration"])
         start, end = t, t + dur
         # tiny fade in/out per caption
-        text = "{\\fad(250,250)}" + ass_escape(wrap(clean_caption(sc["text"])))
-        lines.append(f"Dialogue: 0,{ass_time(start)},{ass_time(end)},Main,,0,0,0,,{text}")
+        if sc.get("cta"):
+            # closing question: centered, boxed, bigger, so silent viewers see it too
+            text = "{\\fad(250,0)}" + ass_escape(wrap(clean_caption(sc["text"]), width=20))
+            style = "Question"
+        else:
+            text = "{\\fad(250,250)}" + ass_escape(wrap(clean_caption(sc["text"])))
+            style = "Main"
+        lines.append(f"Dialogue: 0,{ass_time(start)},{ass_time(end)},{style},,0,0,0,,{text}")
         t = end
     Path(out_path).write_text(header + "\n".join(lines) + "\n", encoding="utf-8")
     return out_path, t  # t == total duration
