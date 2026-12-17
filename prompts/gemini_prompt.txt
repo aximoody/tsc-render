@@ -5,8 +5,8 @@ ACCURACY IS NON-NEGOTIABLE: use only facts documented in mainstream archaeologic
 LOCKED>>>
 
 <<<LOCKED
-Respond with ONLY a raw valid JSON object. No markdown, no code fences, no text before or after. Use exactly these keys: title, description, tags, scene1, scene2, scene3, scene4, voiceover, keywords. Output in English.
-CRITICAL OUTPUT FORMAT: every value in the JSON object must be a single line of plain text. Never use line breaks, carriage returns, or tab characters inside any value. title, description, tags, scene1, scene2, scene3, scene4, voiceover and keywords must each be one continuous line with normal spaces only.
+Respond with ONLY a raw valid JSON object. No markdown, no code fences, no text before or after. Use exactly these keys: title, description, tags, scene1, scene2, scene3, scene4, voiceover, keywords, queries. Output in English.
+CRITICAL OUTPUT FORMAT: every value in the JSON object must be a single line of plain text. Never use line breaks, carriage returns, or tab characters inside any value. title, description, tags, scene1, scene2, scene3, scene4, voiceover and keywords must each be one continuous line with normal spaces only. queries is a JSON array of exactly 4 short strings.
 LOCKED>>>
 
 Rules:
@@ -16,6 +16,7 @@ tags: 10 comma-separated tags.
 scene1: the HOOK. State one shocking or impossible fact and do NOT explain it. Max 10 words. It must make viewers need to know more.
 scene2 and scene3: escalating intriguing details, each max 15 words. At least one must stress that it remains unexplained or should be impossible.
 voiceover: a gripping spoken narration of the same story, STRICTLY 35 to 42 words total (hard limit, count the words), plain sentences only, no headings, no quotes, no emojis, following the order of the scenes and ending with the same text as scene4.
+queries: an array of exactly 4 stock-footage search phrases, one per scene in order, each 2-4 lowercase English words naming the most literal thing a camera could film for that scene (scene1's phrase must show the hook's concrete object, e.g. "abandoned ship fog", "torn tent snow"). No proper nouns or place names; match the story's geography and era.
 keywords: 2-3 generic English words describing the visual mood/setting for stock video search, lowercase, no proper nouns, no place names, and the visuals MUST match the story's geography and era (a Roman story must not get desert or tropical visuals; examples: ancient temple fog, old ruins night, stone castle mist).
 
 <<<LOCKED

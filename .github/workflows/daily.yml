@@ -1,0 +1,124 @@
+name: daily-short
+
+# Full daily pipeline on GitHub (replaces Make's generation scenario):
+# Gemini script -> Pexels HD clips -> edge-tts -> FFmpeg -> release -> Make
+# webhook (Make's small upload scenario posts it to the platforms).
+#
+# Safety switch: repository variable PIPELINE_MODE
+#   (unset) / off -> scheduled runs do nothing (Make still generates)
+#   live          -> scheduled runs publish
+# Manual runs choose dry (render only, download from the run page) or live.
+on:
+  schedule:
+    - cron: "40 0 * * *"   # 00:40 UTC daily
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "dry = render only (no publish), live = publish"
+        type: choice
+        options: [dry, live]
+        default: dry
+      topic:
+        description: "Optional topic override (testing)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-short
+  cancel-in-progress: false
+
+jobs:
+  short:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Decide mode
+        id: mode
+        env:
+          INPUT_MODE: ${{ inputs.mode }}
+          VAR_MODE: ${{ vars.PIPELINE_MODE }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then M="$INPUT_MODE"; else M="${VAR_MODE:-off}"; fi
+          echo "mode=$M" >> "$GITHUB_OUTPUT"
+          echo "::notice::mode=$M"
+
+      - uses: actions/checkout@v4
+        if: steps.mode.outputs.mode != 'off'
+
+      - name: Install ffmpeg
+        if: steps.mode.outputs.mode != 'off'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu
+
+      - uses: actions/setup-python@v5
+        if: steps.mode.outputs.mode != 'off'
+        with:
+          python-version: "3.12"
+
+      - name: Script (Gemini) + clips (Pexels)
+        if: steps.mode.outputs.mode != 'off'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+          PEXELS_API: ${{ secrets.PEXELS_API }}
+          TOPIC_OVERRIDE: ${{ inputs.topic }}
+        run: python3 scripts/generate.py
+
+      - name: Build job
+        if: steps.mode.outputs.mode != 'off'
+        run: PAYLOAD="$(cat payload.json)" python3 build_job.py
+
+      - name: Voiceover (edge-tts)
+        if: steps.mode.outputs.mode != 'off'
+        run: python3 tts.py job.json
+
+      - name: Render
+        if: steps.mode.outputs.mode != 'off'
+        run: python3 render.py job.json out.mp4
+
+      - name: Upload (dry run)
+        if: steps.mode.outputs.mode == 'dry'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dry-run-video
+          path: |
+            out.mp4
+            job.json
+            script.json
+          retention-days: 7
+
+      - name: Publish as release asset
+        id: publish
+        if: steps.mode.outputs.mode == 'live'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="video-$(date +%Y%m%d-%H%M%S)"
+          gh release create "$TAG" out.mp4 job.json script.json \
+            --title "$TAG" --notes "Automated render for: $(jq -r .title job.json)"
+          URL=$(gh release view "$TAG" --json assets --jq '.assets[] | select(.name=="out.mp4") | .url')
+          echo "video_url=$URL" >> "$GITHUB_OUTPUT"
+
+      - name: Notify Make (upload scenario)
+        if: steps.mode.outputs.mode == 'live'
+        env:
+          CALLBACK: ${{ secrets.MAKE_CALLBACK_URL }}
+          VIDEO_URL: ${{ steps.publish.outputs.video_url }}
+        run: |
+          if [ -z "$CALLBACK" ]; then echo "::error::MAKE_CALLBACK_URL secret is not set"; exit 1; fi
+          jq -n --arg video_url "$VIDEO_URL" \
+                --arg title "$(jq -r .title job.json)" \
+                --arg caption "$(jq -r '.caption // ""' job.json)" \
+                --arg hashtags "$(jq -r '.hashtags // ""' payload.json)" \
+                '{video_url:$video_url, title:$title, caption:$caption, hashtags:$hashtags}' \
+          | curl -sS --fail -X POST -H "Content-Type: application/json" -d @- "$CALLBACK"
+
+      - name: Remember used clips + history
+        if: steps.mode.outputs.mode == 'live'
+        run: |
+          git config user.name "tsc-daily-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state/
+          git commit -m "Daily: $(jq -r .title job.json)" || exit 0
+          git push
