@@ -1,0 +1,71 @@
+name: weekly-optimize
+
+# Every Monday: pull YouTube stats, let Gemini review them, and open a PR with
+# a report (and, if it passes the guardrails, an updated prompts/gemini_prompt.txt).
+# Nothing changes in the live pipeline until a human merges the PR.
+on:
+  schedule:
+    - cron: "17 5 * * 1"   # Mondays 05:17 UTC (08:17 Türkiye)
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: weekly-optimize
+  cancel-in-progress: false
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check secrets
+        id: check
+        env:
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -z "$YT_REFRESH_TOKEN" ] || [ -z "$GEMINI_API_KEY" ]; then
+            echo "::notice::Secrets not set yet (see docs/WEEKLY_SETUP.md) - skipping."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-python@v5
+        if: steps.check.outputs.ready == 'true'
+        with:
+          python-version: "3.12"
+
+      - name: Review last weeks and propose prompt changes
+        id: review
+        if: steps.check.outputs.ready == 'true'
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+          REVIEW_DAYS: ${{ vars.REVIEW_DAYS }}
+        run: python3 scripts/weekly_review.py
+
+      - name: Open pull request
+        if: steps.check.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DATE: ${{ steps.review.outputs.date }}
+          REPORT: ${{ steps.review.outputs.report }}
+        run: |
+          BRANCH="weekly/$DATE"
+          git config user.name  "tsc-weekly-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git add reports/ prompts/ 2>/dev/null || git add reports/
+          git commit -m "Weekly review $DATE"
+          git push -u origin "$BRANCH"
+          gh pr create --base main --head "$BRANCH" \
+            --title "Weekly review $DATE" \
+            --body-file "$REPORT"
