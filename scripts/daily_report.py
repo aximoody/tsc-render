@@ -225,9 +225,13 @@ TASK
    real, well-documented case from mainstream archaeological/historical sources (no
    hoaxes, no living private people, no recent crimes with identifiable victims).
    Write each one like the existing list: one short English line naming the concrete
-   case and its strongest visual (e.g. "The Roopkund lake of skeletons").
+   case and its strongest visual (e.g. "The Roopkund lake of skeletons"). NO numbers,
+   counts, dates or claimed details in the topic line (the script writer adds verified
+   facts later); a wrong number here would spread misinformation. Prefer cases you are
+   certain exist, with a known site name.
    Do NOT repeat a topic that is already in ALREADY USED (same case in other words
-   counts as a repeat). About 2 out of 3 should follow the winning pattern in the data;
+   counts as a repeat, and so does the same site under another name, e.g. Kutna Hora =
+   Sedlec). About 2 out of 3 should follow the winning pattern in the data;
    about 1 out of 3 should test a different kind of mystery, so the channel keeps
    learning. You may keep good entries from CURRENT QUEUE.
 
