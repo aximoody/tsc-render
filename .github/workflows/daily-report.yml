@@ -1,0 +1,24 @@
+name: daily-report
+
+# Every morning: checks daily-short run, release and YouTube upload, posts a
+# Turkish report as a comment on the "Günlük rapor" issue (emailed by GitHub).
+on:
+  schedule:
+    - cron: "0 5 * * *"   # 05:00 UTC = 08:00 TR
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+  actions: read
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          YT_CHANNEL_ID: UC0WcqjpqDsea0NlWDqfsuxg
+        run: python3 scripts/daily_report.py
