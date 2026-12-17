@@ -69,7 +69,7 @@ jobs:
           jq -n \
             --arg video_url "$VIDEO_URL" \
             --arg title "$(echo "$PAYLOAD" | jq -r .title)" \
-            --arg caption "$(echo "$PAYLOAD" | jq -r '.caption // ""')" \
+            --arg caption "$(jq -r '.caption // ""' job.json)" \
             --arg hashtags "$(echo "$PAYLOAD" | jq -r '.hashtags // ""')" \
             '{video_url:$video_url, title:$title, caption:$caption, hashtags:$hashtags}' \
           | curl -sS -X POST -H "Content-Type: application/json" -d @- "$CALLBACK"
