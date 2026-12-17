@@ -124,7 +124,8 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Main,{font},74,&H00E8D28C,&H000000FF,&H00202020,&H90000000,1,0,0,0,100,100,1,0,1,5,3,2,90,90,260,1
+Style: Main,{font},74,&H00E8D28C,&H000000FF,&H00202020,&H90000000,1,0,0,0,100,100,1,0,1,5,3,2,90,90,500,1
+Style: Hook,{font},88,&H00FFFFFF,&H000000FF,&H00202020,&H90000000,1,0,0,0,100,100,1,0,1,6,3,2,70,70,500,1
 Style: Question,{font},88,&H00FFFFFF,&H000000FF,&H00202020,&HA0000000,1,0,0,0,100,100,1,0,3,18,0,5,80,80,0,1
 
 [Events]
@@ -132,7 +133,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     lines = []
     t = 0.0
-    for sc in scenes:
+    for i, sc in enumerate(scenes):
         dur = float(sc["duration"])
         start, end = t, t + dur
         # tiny fade in/out per caption
@@ -140,6 +141,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             # closing question: centered, boxed, bigger, so silent viewers see it too
             text = "{\\fad(250,0)}" + ass_escape(wrap(clean_caption(sc["text"]), width=20))
             style = "Question"
+        elif i == 0:
+            # hook: on screen from frame 0 (no fade-in), bigger and white
+            text = "{\\fad(0,250)}" + ass_escape(wrap(clean_caption(sc["text"]), width=22))
+            style = "Hook"
         else:
             text = "{\\fad(250,250)}" + ass_escape(wrap(clean_caption(sc["text"])))
             style = "Main"
@@ -203,13 +208,9 @@ def mux(video, ass, audio, out_path):
     run([
         "ffmpeg", "-y",
         "-i", video, "-i", audio,
-        "-vf", (
-            f"subtitles='{ass_esc}',"
-            "drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:"
-            "text=SUBSCRIBE:fontcolor=white:fontsize=46:"
-            "box=1:boxcolor=0xCC0000@0.9:boxborderw=20:"
-            "x=(w-text_w)/2:y=80"
-        ),
+        # No permanent "SUBSCRIBE" box: wrong word on Facebook/Instagram and it
+        # cluttered the first frame.
+        "-vf", f"subtitles='{ass_esc}'",
         "-map", "0:v:0", "-map", "1:a:0",
         "-c:v", "libx264", "-preset", "medium", "-crf", "19",
         "-pix_fmt", "yuv420p", "-r", str(FPS),
