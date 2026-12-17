@@ -47,6 +47,15 @@ def todays_topic():
     override = os.environ.get("TOPIC_OVERRIDE", "").strip()
     if override:
         return override
+    queue = ROOT / "state" / "topic_queue.txt"
+    if queue.exists():
+        items = [t.strip() for t in queue.read_text().splitlines() if t.strip()]
+        if items:
+            # live runs commit state/, so the next run gets the next topic
+            queue.write_text("".join(t + "\n" for t in items[1:]))
+            with TOPICS.open("a") as f:
+                f.write(items[0] + "\n")
+            return items[0]
     topics = [t.strip() for t in TOPICS.read_text().splitlines() if t.strip()]
     day = int(time.time() // 86400)
     return topics[day % len(topics)]

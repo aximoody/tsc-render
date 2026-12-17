@@ -38,6 +38,9 @@ ISSUE_TITLE = "Günlük rapor"
 METRICS = ROOT / "state" / "metrics.jsonl"
 VIDEOS = ROOT / "state" / "videos.json"
 LEARN = ROOT / "prompts" / "learnings.txt"
+TOPICS = ROOT / "prompts" / "topics.txt"
+QUEUE = ROOT / "state" / "topic_queue.txt"
+QUEUE_LEN = 7
 
 
 def gh(*args, parse=True):
@@ -218,11 +221,37 @@ TASK
    Lessons may NOT touch factual accuracy, the JSON format, or the closing
    question format (those rules are locked).
 4. Propose ONE small experiment for tomorrow's video (English, one sentence).
+5. Plan the next {qlen} topics (topic_queue, in publishing order). Every topic MUST be a
+   real, well-documented case from mainstream archaeological/historical sources (no
+   hoaxes, no living private people, no recent crimes with identifiable victims).
+   Write each one like the existing list: one short English line naming the concrete
+   case and its strongest visual (e.g. "The Roopkund lake of skeletons").
+   Do NOT repeat a topic that is already in ALREADY USED (same case in other words
+   counts as a repeat). About 2 out of 3 should follow the winning pattern in the data;
+   about 1 out of 3 should test a different kind of mystery, so the channel keeps
+   learning. You may keep good entries from CURRENT QUEUE.
+
+ALREADY USED (do not repeat):
+{used}
+
+CURRENT QUEUE:
+{queue}
 
 Respond with ONLY raw JSON:
 {{"report_tr": "Turkish markdown report for the owner: 1) Dünkü video değerlendirmesi, 2) Kanal geneli örüntüler, 3) Neyi değiştirdim ve neden, 4) Senin onayını gerektiren öneriler (only things automation cannot do, e.g. platform settings; write 'Yok' if none). Max ~250 words, plain and direct.",
   "lessons": ["..."],
-  "experiment": "..."}}"""
+  "experiment": "...",
+  "topic_queue": ["...", "..."]}}"""
+
+
+def used_topics(vids):
+    lines = [t.strip() for t in TOPICS.read_text().splitlines() if t.strip()]
+    used = set(lines)  # the whole old list has run at least once (daily rotation since July)
+    for v in vids:
+        if v.get("topic"):
+            used.add(v["topic"])
+        used.add(v["title"].replace("#shorts", "").strip())
+    return sorted(used)
 
 
 def review(vids, fb=None):
@@ -233,13 +262,20 @@ def review(vids, fb=None):
     data = [{k: v.get(k) for k in keys if v.get(k) is not None} for v in vids]
     lessons = LEARN.read_text().strip() if LEARN.exists() else "(none yet)"
     d = parse(gemini(REVIEW_PROMPT.format(data=json.dumps(data, ensure_ascii=False, indent=1),
-                                          lessons=lessons,
+                                          lessons=lessons, qlen=QUEUE_LEN,
+                                          used="\n".join(used_topics(vids)),
+                                          queue=QUEUE.read_text().strip() if QUEUE.exists()
+                                          else "(empty)",
                                           fb=json.dumps(fb["reels"][:30], ensure_ascii=False)
                                           if fb else "null")))
     les = [re.sub(r"\s+", " ", str(x)).strip() for x in d.get("lessons", []) if str(x).strip()]
     les = [x[:220] for x in les][:8]
     exp = re.sub(r"\s+", " ", str(d.get("experiment", ""))).strip()[:220]
-    return str(d.get("report_tr", "")).strip(), les, exp
+    q = [re.sub(r"\s+", " ", str(x)).strip()[:120] for x in d.get("topic_queue", [])
+         if str(x).strip()]
+    usedl = {u.lower() for u in used_topics(vids)}
+    q = [x for x in dict.fromkeys(q) if x.lower() not in usedl][:QUEUE_LEN]
+    return str(d.get("report_tr", "")).strip(), les, exp, q
 
 
 # ---------------------------------------------------------------- main
@@ -272,9 +308,9 @@ def main():
         for r in fb["reels"][:7]:
             stats.append(f"- {r['published']} · {r['plays']} / {r['avg_watch_s']} / {r['follows']} · "
                          f"{(r['title'] or '')[:60]}")
-    analysis, les, exp = "", [], ""
+    analysis, les, exp, queue = "", [], "", []
     try:
-        analysis, les, exp = review(vids, fb)
+        analysis, les, exp, queue = review(vids, fb)
     except BaseException as e:  # never lose the health report
         analysis = f"⚠️ Gemini analizi yapılamadı: {e}"
 
@@ -284,6 +320,8 @@ def main():
             + (("\n\n### Yarının senaryosuna uygulanan dersler\n"
                 + "\n".join(f"- {x}" for x in les)
                 + (f"\n\n**Yarınki deney:** {exp}" if exp else "")) if les else "")
+            + (("\n\n### Sıradaki konular\n" + "\n".join(f"{i + 1}. {t}" for i, t in
+                                                            enumerate(queue))) if queue else "")
             + ("" if fb else "\n\n_Facebook: FB token girilene kadar otomatik doğrulanamıyor._"))
     print(body)
     if DRY:
@@ -299,6 +337,8 @@ def main():
                                    ("title", "published", "topic", "scene1", "scene2",
                                     "scene3", "scene4") if v.get(k)})
     VIDEOS.write_text(json.dumps(cache, indent=1, ensure_ascii=False))
+    if queue:
+        QUEUE.write_text("\n".join(queue) + "\n")
     if les:
         LEARN.write_text("\n".join(f"- {x}" for x in les)
                          + (f"\nEXPERIMENT FOR THIS VIDEO: {exp}" if exp else "") + "\n")
