@@ -173,6 +173,12 @@ scene1 = on-screen hook (first second), scene4 = closing question.
 CURRENT LESSONS (already applied to the script writer):
 {lessons}
 
+IMPORTANT CONTEXT: this data is YouTube only. Facebook is the channel's main platform
+and ranks videos very differently (e.g. a child-sacrifice topic got 0 YouTube views but
+6,400 Facebook views; a ghost-ship video got 8 on YouTube but 4,200 on Facebook). So do
+NOT write lessons that avoid or prefer whole topics or themes; limit lessons to craft
+(hook wording, title style, pacing, closing question) until Facebook data is included.
+
 TASK
 1. Review YESTERDAY'S video (the newest one with age_h >= 18) against the channel's
    typical performance: hook, title, topic, story, closing question.
