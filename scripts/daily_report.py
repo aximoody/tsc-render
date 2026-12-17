@@ -410,7 +410,9 @@ def main():
         url = gh("issue", "create", "-R", REPO, "--title", ISSUE_TITLE, "--body",
                  "Her sabah otomatik rapor buraya yorum olarak eklenir.", parse=False).strip()
         num = int(url.rstrip("/").split("/")[-1])
-    gh("issue", "comment", str(num), "-R", REPO, "--body", body, parse=False)
+    # an @mention makes GitHub e-mail the owner even when they do not watch the repo
+    owner = REPO.split("/")[0]
+    gh("issue", "comment", str(num), "-R", REPO, "--body", f"@{owner}\n\n{body}", parse=False)
     if not ok:
         subprocess.run(["gh", "label", "create", "alarm", "-R", REPO, "--color", "d73a4a"],
                        capture_output=True)
