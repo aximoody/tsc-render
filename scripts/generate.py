@@ -63,7 +63,7 @@ def gemini(prompt_text):
     req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
     for attempt in range(4):
         try:
-            with urllib.request.urlopen(req, timeout=120) as r:
+            with urllib.request.urlopen(req, timeout=300) as r:
                 resp = json.loads(r.read())
             return resp["candidates"][0]["content"]["parts"][0]["text"]
         except urllib.error.HTTPError as e:
@@ -73,6 +73,12 @@ def gemini(prompt_text):
                 time.sleep(20 * (attempt + 1))
                 continue
             raise SystemExit(f"[gen] Gemini HTTP {e.code}: {detail}")
+        except (TimeoutError, urllib.error.URLError) as e:
+            if attempt < 3:
+                print(f"[gen] Gemini network error ({e}), retrying")
+                time.sleep(10)
+                continue
+            raise SystemExit(f"[gen] Gemini unreachable: {e}")
 
 
 def parse(raw):
