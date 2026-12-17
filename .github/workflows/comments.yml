@@ -1,0 +1,43 @@
+name: fb-comments
+
+# Replies to new Facebook comments as the Page (twice a day).
+# Repository variable REPLY_MODE: dry (default, only prints) or live (posts).
+on:
+  schedule:
+    - cron: "15 7 * * *"    # 10:15 TR
+    - cron: "15 18 * * *"   # 21:15 TR
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "dry = only print, live = post replies"
+        type: choice
+        options: [dry, live]
+        default: dry
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fb-comments
+  cancel-in-progress: false
+
+jobs:
+  reply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reply to comments
+        env:
+          FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
+          FB_PAGE_TOKEN: ${{ secrets.FB_PAGE_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+          REPLY_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || vars.REPLY_MODE || 'dry' }}
+        run: python3 scripts/reply_comments.py
+      - name: Remember answered comments
+        run: |
+          git config user.name "tsc-daily-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state/replied_comments.txt 2>/dev/null || exit 0
+          git commit -qm "Comment replies $(date -u +%F)" || exit 0
+          git pull -q --rebase && git push -q
