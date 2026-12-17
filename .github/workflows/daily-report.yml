@@ -1,6 +1,7 @@
 name: daily-report
 
-# Every morning: checks daily-short run, release and YouTube upload, posts a
+# Every morning: health check + Gemini review of yesterday's video vs channel
+# history; updates prompts/learnings.txt (used by generate.py) and posts a
 # Turkish report as a comment on the "Günlük rapor" issue (emailed by GitHub).
 on:
   schedule:
@@ -8,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
   issues: write
   actions: read
 
@@ -21,4 +22,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           YT_CHANNEL_ID: UC0WcqjpqDsea0NlWDqfsuxg
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
         run: python3 scripts/daily_report.py

@@ -120,6 +120,11 @@ def problems(d):
 
 def write_script(topic):
     base = PROMPT.read_text().replace("__TOPIC__", topic)
+    learn = ROOT / "prompts" / "learnings.txt"
+    if learn.exists() and learn.read_text().strip():
+        base += ("\n\nLESSONS FROM THIS CHANNEL'S OWN PERFORMANCE DATA (updated daily; follow them "
+                 "unless they conflict with a LOCKED rule, LOCKED rules always win):\n"
+                 + learn.read_text().strip())
     text, last = base, []
     for attempt in range(3):
         try:

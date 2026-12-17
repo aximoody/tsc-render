@@ -1,12 +1,21 @@
 #!/usr/bin/env python3
 """
-Daily health report (runs after daily-short). Free: GitHub API + public YouTube RSS.
+Daily review loop (runs every morning after daily-short). Free: GitHub API,
+public YouTube RSS, Gemini free tier.
 
-Checks today's pipeline end to end and posts a Turkish report as a comment on
-the "Günlük rapor" issue (GitHub emails the repo owner). Problems are flagged
-with ❌ and the issue gets the "alarm" label.
+1. Health check: today's daily-short run, release, YouTube upload.
+2. Metrics: snapshots views/likes of the last 15 videos into state/metrics.jsonl
+   (history builds up every day -> 24h views, growth per video).
+3. Joins each video with its script (script.json / job.json from the release),
+   cached in state/videos.json.
+4. Gemini reviews yesterday's video against the channel history and returns a
+   Turkish report + up to 8 English "lessons" + one experiment for tomorrow.
+5. Lessons are written to prompts/learnings.txt, which scripts/generate.py
+   appends to the script prompt (LOCKED rules always win) -> closed loop.
+6. Report is posted as a comment on the "Günlük rapor" issue (emailed by GitHub).
 
-Env: GH_TOKEN, GITHUB_REPOSITORY, YT_CHANNEL_ID
+Env: GH_TOKEN, GITHUB_REPOSITORY, YT_CHANNEL_ID, GEMINI_API_KEY, GEMINI_MODEL,
+     REPORT_DRY=1 (print only, no writes)
 """
 
 import datetime as dt
@@ -14,13 +23,21 @@ import json
 import os
 import re
 import subprocess
+import sys
 import urllib.request
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
+ROOT = Path(__file__).resolve().parent.parent
 REPO = os.environ["GITHUB_REPOSITORY"]
 CHANNEL = os.environ.get("YT_CHANNEL_ID", "UC0WcqjpqDsea0NlWDqfsuxg")
-TODAY = dt.datetime.now(dt.timezone.utc).date()
+DRY = bool(os.environ.get("REPORT_DRY"))
+NOW = dt.datetime.now(dt.timezone.utc)
+TODAY = NOW.date().isoformat()
 ISSUE_TITLE = "Günlük rapor"
+METRICS = ROOT / "state" / "metrics.jsonl"
+VIDEOS = ROOT / "state" / "videos.json"
+LEARN = ROOT / "prompts" / "learnings.txt"
 
 
 def gh(*args, parse=True):
@@ -34,81 +51,213 @@ def norm(s):
     return re.sub(r"[^a-z0-9]", "", (s or "").lower().replace("#shorts", ""))
 
 
-def main():
-    ok, lines = True, []
+def ts(s):
+    return dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
 
-    # 1) daily-short run
+
+# ---------------------------------------------------------------- data
+def youtube_rss():
+    with urllib.request.urlopen(
+            f"https://www.youtube.com/feeds/videos.xml?channel_id={CHANNEL}", timeout=30) as r:
+        root = ET.fromstring(r.read())
+    ns = {"a": "http://www.w3.org/2005/Atom", "m": "http://search.yahoo.com/mrss/",
+          "yt": "http://www.youtube.com/xml/schemas/2015"}
+    vids = []
+    for e in root.findall("a:entry", ns):
+        st = e.find("m:group/m:community/m:statistics", ns)
+        rt = e.find("m:group/m:community/m:starRating", ns)
+        vids.append({
+            "id": e.findtext("yt:videoId", "", ns),
+            "title": e.findtext("a:title", "", ns),
+            "published": e.findtext("a:published", "", ns),
+            "url": e.find("a:link", ns).get("href"),
+            "views": int(st.get("views", 0)) if st is not None else 0,
+            "likes": int(rt.get("count", 0)) if rt is not None else 0,
+        })
+    return vids
+
+
+def attach_scripts(vids):
+    """Join videos with their release script; cache in state/videos.json."""
+    cache = json.loads(VIDEOS.read_text()) if VIDEOS.exists() else {}
+    missing = [v for v in vids if v["id"] not in cache]
+    if missing:
+        rels = gh("api", f"repos/{REPO}/releases?per_page=40")
+        for v in missing:
+            key = norm(v["title"])[:24]
+            rel = next((r for r in rels if key and key in norm(r.get("body"))), None)
+            info = {"title": v["title"], "published": v["published"]}
+            if rel:
+                for name in ("script.json", "job.json"):
+                    if any(a["name"] == name for a in rel.get("assets", [])):
+                        try:
+                            d = json.loads(gh("release", "download", rel["tag_name"], "-R", REPO,
+                                              "-p", name, "-O", "-", parse=False))
+                        except Exception:
+                            continue
+                        if name == "script.json":
+                            info.update({k: d.get(k) for k in
+                                         ("topic", "scene1", "scene2", "scene3", "scene4",
+                                          "voiceover", "queries")})
+                        else:
+                            sc = [s for s in d.get("scenes", []) if not s.get("cta")]
+                            info.update({f"scene{i + 1}": s.get("text") for i, s in
+                                         enumerate(sc[:4])})
+                        break
+            cache[v["id"]] = info
+    for v in vids:
+        v.update({k: val for k, val in cache[v["id"]].items() if k not in v})
+    return cache
+
+
+def snapshot(vids):
+    rows = [json.loads(l) for l in METRICS.read_text().splitlines()] if METRICS.exists() else []
+    new = [{"t": NOW.isoformat(timespec="minutes"), "id": v["id"], "views": v["views"],
+            "likes": v["likes"]} for v in vids]
+    hist = {}
+    for r in rows + new:
+        hist.setdefault(r["id"], []).append(r)
+    for v in vids:
+        pub = ts(v["published"])
+        v["age_h"] = round((NOW - pub).total_seconds() / 3600)
+        snaps = hist.get(v["id"], [])
+        near24 = [s for s in snaps if 18 <= (ts(s["t"]) - pub).total_seconds() / 3600 <= 36]
+        if near24:
+            v["views_24h"] = near24[0]["views"]
+        if len(snaps) >= 2:
+            v["views_gain_last_day"] = snaps[-1]["views"] - snaps[-2]["views"]
+    return new
+
+
+# ---------------------------------------------------------------- checks
+def health(vids):
+    ok, lines = True, []
     runs = gh("api", f"repos/{REPO}/actions/workflows/daily.yml/runs?per_page=5&event=schedule")
-    run = next((r for r in runs.get("workflow_runs", [])
-                if r["created_at"][:10] == TODAY.isoformat()), None)
+    run = next((r for r in runs.get("workflow_runs", []) if r["created_at"][:10] == TODAY), None)
     if not run:
-        ok = False
-        lines.append("❌ Bugün zamanlanmış `daily-short` çalışması yok.")
+        lines.append("⚠️ Bugün zamanlanmış `daily-short` çalışması yok (release'e bakılıyor).")
     elif run["conclusion"] != "success":
         ok = False
         lines.append(f"❌ `daily-short` başarısız: {run['conclusion']} ([log]({run['html_url']}))")
     else:
         lines.append(f"✅ `daily-short` başarılı ([log]({run['html_url']}))")
 
-    # 2) release
     rels = gh("api", f"repos/{REPO}/releases?per_page=5")
-    rel = next((r for r in rels if (r.get("published_at") or "")[:10] == TODAY.isoformat()), None)
-    title = ""
+    rel = next((r for r in rels if (r.get("published_at") or "")[:10] == TODAY), None)
     if rel:
-        m = re.search(r"Automated render for: (.*)", rel.get("body") or "")
-        title = m.group(1).strip() if m else ""
-        lines.append(f"✅ Release: [{rel['tag_name']}]({rel['html_url']}) — {title}")
+        lines.append(f"✅ Release: [{rel['tag_name']}]({rel['html_url']})")
     else:
         ok = False
         lines.append("❌ Bugün release oluşmamış.")
 
-    # 3) YouTube (public RSS: upload + views of last videos)
+    today_v = [v for v in vids if v["published"][:10] == TODAY]
+    if today_v:
+        lines.append(f"✅ YouTube: [{today_v[0]['title']}]({today_v[0]['url']})")
+    else:
+        ok = False
+        lines.append("❌ YouTube'da bugün yeni video yok (Make 2. senaryoyu kontrol et).")
+    return ok, lines
+
+
+# ---------------------------------------------------------------- analysis
+REVIEW_PROMPT = """You are the growth analyst of an automated English YouTube Shorts channel
+(unsolved historical/archaeological mysteries, ~20-25 s, 4 scenes, AI voiceover, stock
+footage). One video is published every day around 01:00 UTC. The goal is steady daily
+growth in views, likes, comments and followers.
+
+DATA (JSON): newest first. views/likes are lifetime totals now; age_h = hours since
+publish; views_24h = views about one day after publishing (only when history exists);
+scene1 = on-screen hook (first second), scene4 = closing question.
+{data}
+
+CURRENT LESSONS (already applied to the script writer):
+{lessons}
+
+TASK
+1. Review YESTERDAY'S video (the newest one with age_h >= 18) against the channel's
+   typical performance: hook, title, topic, story, closing question.
+2. Look for patterns across all videos (which topics, hook styles, title styles win).
+   The sample is small and noisy: only claim a pattern when the gap is large and
+   repeated; otherwise say the evidence is weak. Do not chase one-off outliers.
+3. Update the lessons: keep the ones still supported, drop or soften ones the data
+   contradicts, add new ones only with evidence. Max 8 lessons, each one short,
+   concrete, imperative English sentence the script writer can follow
+   (e.g. "Open with a number of bodies or people when the story has one").
+   Lessons may NOT touch factual accuracy, the JSON format, or the closing
+   question format (those rules are locked).
+4. Propose ONE small experiment for tomorrow's video (English, one sentence).
+
+Respond with ONLY raw JSON:
+{{"report_tr": "Turkish markdown report for the owner: 1) Dünkü video değerlendirmesi, 2) Kanal geneli örüntüler, 3) Neyi değiştirdim ve neden, 4) Senin onayını gerektiren öneriler (only things automation cannot do, e.g. platform settings; write 'Yok' if none). Max ~250 words, plain and direct.",
+  "lessons": ["..."],
+  "experiment": "..."}}"""
+
+
+def review(vids):
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from generate import gemini, parse  # noqa: E402
+    keys = ("title", "published", "age_h", "views", "views_24h", "views_gain_last_day",
+            "likes", "topic", "scene1", "scene2", "scene3", "scene4")
+    data = [{k: v.get(k) for k in keys if v.get(k) is not None} for v in vids]
+    lessons = LEARN.read_text().strip() if LEARN.exists() else "(none yet)"
+    d = parse(gemini(REVIEW_PROMPT.format(data=json.dumps(data, ensure_ascii=False, indent=1),
+                                          lessons=lessons)))
+    les = [re.sub(r"\s+", " ", str(x)).strip() for x in d.get("lessons", []) if str(x).strip()]
+    les = [x[:220] for x in les][:8]
+    exp = re.sub(r"\s+", " ", str(d.get("experiment", ""))).strip()[:220]
+    return str(d.get("report_tr", "")).strip(), les, exp
+
+
+# ---------------------------------------------------------------- main
+def main():
+    vids = youtube_rss()
+    attach_scripts(vids)
+    new_rows = snapshot(vids)
+    ok, lines = health(vids)
+
+    stats = ["\n**Son videolar (izlenme / beğeni):**"]
+    for v in vids[:7]:
+        stats.append(f"- {v['published'][:10]} · {v['views']} / {v['likes']} · {v['title']}")
+    prev = [v["views"] for v in vids[1:8]]
+    if prev:
+        stats.append(f"\n7 günlük ortalama izlenme (bugün hariç): {sum(prev) // len(prev)}")
+
+    analysis, les, exp = "", [], ""
     try:
-        with urllib.request.urlopen(
-                f"https://www.youtube.com/feeds/videos.xml?channel_id={CHANNEL}", timeout=30) as r:
-            root = ET.fromstring(r.read())
-        ns = {"a": "http://www.w3.org/2005/Atom", "m": "http://search.yahoo.com/mrss/",
-              "yt": "http://www.youtube.com/xml/schemas/2015"}
-        vids = []
-        for e in root.findall("a:entry", ns):
-            st = e.find("m:group/m:community/m:statistics", ns)
-            rt = e.find("m:group/m:community/m:starRating", ns)
-            vids.append({
-                "title": e.findtext("a:title", "", ns),
-                "published": e.findtext("a:published", "", ns),
-                "url": e.find("a:link", ns).get("href"),
-                "views": int(st.get("views", 0)) if st is not None else 0,
-                "likes": int(rt.get("count", 0)) if rt is not None else 0,
-            })
-        today_v = [v for v in vids if v["published"][:10] == TODAY.isoformat()]
-        if today_v:
-            v = today_v[0]
-            match = (not title) or norm(title)[:20] == norm(v["title"])[:20]
-            lines.append(f"{'✅' if match else '⚠️'} YouTube'a yüklendi: [{v['title']}]({v['url']})"
-                         + ("" if match else " (başlık release ile eşleşmiyor)"))
-        else:
-            ok = False
-            lines.append("❌ YouTube'da bugün yeni video yok (Make 2. senaryoyu kontrol et).")
+        analysis, les, exp = review(vids)
+    except BaseException as e:  # never lose the health report
+        analysis = f"⚠️ Gemini analizi yapılamadı: {e}"
 
-        recent = vids[:7]
-        if recent:
-            lines.append("\n**Son videolar (izlenme / beğeni):**")
-            for v in recent:
-                lines.append(f"- {v['published'][:10]} · {v['views']} / {v['likes']} · {v['title']}")
-            prev = [v["views"] for v in vids[1:8]]
-            if prev:
-                lines.append(f"\n7 günlük ortalama izlenme (bugün hariç): {sum(prev) // len(prev)}")
-    except Exception as e:
-        lines.append(f"⚠️ YouTube RSS okunamadı: {e}")
-
-    lines.append("\nInstagram/Facebook: token girilmediği için otomatik doğrulanamıyor "
-                 "(docs/WEEKLY_SETUP.md).")
-
-    head = f"## {TODAY.isoformat()} — {'✅ Her şey yolunda' if ok else '❌ Sorun var'}\n\n"
-    body = head + "\n".join(lines)
+    body = (f"## {TODAY} — {'✅ Her şey yolunda' if ok else '❌ Sorun var'}\n\n"
+            + "\n".join(lines) + "\n" + "\n".join(stats)
+            + ("\n\n### Analiz\n" + analysis if analysis else "")
+            + (("\n\n### Yarının senaryosuna uygulanan dersler\n"
+                + "\n".join(f"- {x}" for x in les)
+                + (f"\n\n**Yarınki deney:** {exp}" if exp else "")) if les else "")
+            + "\n\n_Instagram/Facebook: FB token girilene kadar otomatik doğrulanamıyor._")
     print(body)
-    if os.environ.get("REPORT_DRY"):
+    if DRY:
         return
+
+    METRICS.parent.mkdir(exist_ok=True)
+    with METRICS.open("a") as f:
+        for r in new_rows:
+            f.write(json.dumps(r) + "\n")
+    cache = json.loads(VIDEOS.read_text()) if VIDEOS.exists() else {}
+    for v in vids:
+        cache.setdefault(v["id"], {k: v.get(k) for k in
+                                   ("title", "published", "topic", "scene1", "scene2",
+                                    "scene3", "scene4") if v.get(k)})
+    VIDEOS.write_text(json.dumps(cache, indent=1, ensure_ascii=False))
+    if les:
+        LEARN.write_text("\n".join(f"- {x}" for x in les)
+                         + (f"\nEXPERIMENT FOR THIS VIDEO: {exp}" if exp else "") + "\n")
+    git = ["git", "-c", "user.name=tsc-daily-bot",
+           "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com"]
+    subprocess.run(["git", "add", "state", "prompts"], cwd=ROOT)
+    subprocess.run(git + ["commit", "-qm", f"Daily review {TODAY}"], cwd=ROOT)
+    subprocess.run(git + ["pull", "-q", "--rebase"], cwd=ROOT)
+    subprocess.run(["git", "push", "-q"], cwd=ROOT)
 
     issues = gh("issue", "list", "-R", REPO, "--state", "open", "--search",
                 f"in:title \"{ISSUE_TITLE}\"", "--json", "number,title")
@@ -122,7 +271,7 @@ def main():
         subprocess.run(["gh", "label", "create", "alarm", "-R", REPO, "--color", "d73a4a"],
                        capture_output=True)
         gh("issue", "edit", str(num), "-R", REPO, "--add-label", "alarm", parse=False)
-        raise SystemExit(1)  # failed run -> GitHub also emails the failure
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
