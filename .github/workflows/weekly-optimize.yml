@@ -22,12 +22,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Check secrets
+        id: check
+        env:
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -z "$YT_REFRESH_TOKEN" ] || [ -z "$GEMINI_API_KEY" ]; then
+            echo "::notice::Secrets not set yet (see docs/WEEKLY_SETUP.md) - skipping."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/setup-python@v5
+        if: steps.check.outputs.ready == 'true'
         with:
           python-version: "3.12"
 
       - name: Review last weeks and propose prompt changes
         id: review
+        if: steps.check.outputs.ready == 'true'
         env:
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
@@ -38,6 +53,7 @@ jobs:
         run: python3 scripts/weekly_review.py
 
       - name: Open pull request
+        if: steps.check.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           DATE: ${{ steps.review.outputs.date }}
