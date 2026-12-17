@@ -44,7 +44,7 @@ LOCK_RE = re.compile(r"^<<<LOCKED\s*$(.*?)^LOCKED>>>\s*$", re.S | re.M)
 
 # ---------------------------------------------------------------- http utils
 
-def http_json(url, data=None, headers=None, form=False):
+def http_json(url, data=None, headers=None, form=False, fatal=True):
     body = None
     headers = dict(headers or {})
     if data is not None:
@@ -60,7 +60,11 @@ def http_json(url, data=None, headers=None, form=False):
             return json.loads(r.read())
     except urllib.error.HTTPError as e:
         detail = e.read().decode(errors="replace")[:800]
-        raise SystemExit(f"[weekly] HTTP {e.code} for {url.split('?')[0]}\n{detail}")
+        msg = f"[weekly] HTTP {e.code} for {url.split('?')[0]}\n{detail}"
+        if not fatal:
+            print(msg)
+            return {"error": f"HTTP {e.code}"}
+        raise SystemExit(msg)
 
 
 def env(name, required=True, default=""):
@@ -170,6 +174,91 @@ def fetch_youtube(days):
     }
 
 
+
+# ------------------------------------------------------------------ Facebook
+
+def fb_get(path, **params):
+    ver = env("FB_GRAPH_VERSION", required=False, default="v23.0")
+    params["access_token"] = env("FB_PAGE_TOKEN")
+    url = f"https://graph.facebook.com/{ver}/{path}?" + urllib.parse.urlencode(params)
+    return http_json(url)
+
+
+def _first_value(metric):
+    vals = metric.get("values") or [{}]
+    return vals[0].get("value")
+
+
+def fetch_facebook(days):
+    """Per-reel numbers for the Page's Reels from the last `days` days."""
+    page_id = env("FB_PAGE_ID")
+    page = fb_get(page_id, fields="name,followers_count,fan_count")
+    since = int((dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)).timestamp())
+    reels, after = [], None
+    while True:
+        params = dict(fields="id,description,created_time,length,permalink_url",
+                      since=since, limit=50)
+        if after:
+            params["after"] = after
+        res = fb_get(f"{page_id}/video_reels", **params)
+        reels += res.get("data", [])
+        after = (res.get("paging") or {}).get("cursors", {}).get("after")
+        if not after or not (res.get("paging") or {}).get("next"):
+            break
+
+    out = []
+    for r in reels:
+        ver = env("FB_GRAPH_VERSION", required=False, default="v23.0")
+        url = (f"https://graph.facebook.com/{ver}/{r['id']}/video_insights?"
+               + urllib.parse.urlencode({"access_token": env("FB_PAGE_TOKEN")}))
+        ins = http_json(url, fatal=False)
+        metrics = {m["name"]: _first_value(m) for m in ins.get("data", [])}
+        out.append({
+            "id": r["id"],
+            "published": (r.get("created_time") or "")[:10],
+            "length_s": r.get("length"),
+            "title": (r.get("description") or "").split("#")[0].strip()[:80] or r["id"],
+            "url": r.get("permalink_url"),
+            "insights": metrics,
+            "insights_error": ins.get("error"),
+        })
+    out.sort(key=lambda v: fb_plays(v) or 0, reverse=True)
+    return {"page": page.get("name"), "followers": page.get("followers_count") or page.get("fan_count"),
+            "days": days, "reels": out}
+
+
+def fb_plays(v):
+    m = v.get("insights", {})
+    for k in ("fb_reels_total_plays", "blue_reels_play_count", "post_video_views"):
+        if isinstance(m.get(k), (int, float)):
+            return m[k]
+    return None
+
+
+def fb_sum(val):
+    """Insight values are numbers or {type: count} dicts; return a number."""
+    if isinstance(val, dict):
+        return sum(x for x in val.values() if isinstance(x, (int, float)))
+    return val
+
+
+def fb_table(fb):
+    rows = ["| Reel | Date | Len s | Plays | Reach | Avg watch s | Reactions | Social actions | Follows |",
+            "|---|---|---:|---:|---:|---:|---:|---:|---:|"]
+    for v in fb["reels"]:
+        m = v["insights"]
+        def g(val, fmt="{}"):
+            return "–" if val is None else fmt.format(val)
+        avg_ms = m.get("post_video_avg_time_watched")
+        rows.append(
+            f"| [{v['title'][:55]}]({v.get('url') or ''}) | {v['published']} | {g(v.get('length_s'), '{:.0f}')} | "
+            f"{g(fb_plays(v))} | {g(m.get('post_impressions_unique'))} | "
+            f"{g(avg_ms / 1000 if isinstance(avg_ms, (int, float)) else None, '{:.1f}')} | "
+            f"{g(fb_sum(m.get('post_video_likes_by_reaction_type')))} | "
+            f"{g(fb_sum(m.get('post_video_social_actions')))} | {g(m.get('post_video_followers'))} |")
+    return "\n".join(rows)
+
+
 # -------------------------------------------------------------------- report
 
 def engagement(v):
@@ -196,20 +285,23 @@ def table(data):
 # -------------------------------------------------------------------- Gemini
 
 INSTRUCTIONS = """You are the growth analyst for "TheSecretCodex", an automated English
-YouTube Shorts channel: one ~45-60 s unsolved-mystery video per day, stock footage,
-TTS narration, burned-in captions, closing open-ended question.
+short-video channel: one ~20 s unsolved-mystery video per day, posted to YouTube Shorts and
+Facebook Reels (same file), stock footage, TTS narration, burned-in captions, closing
+open-ended question. The owner's goal is maximum views; Facebook currently drives most views.
 
-You get (A) the last {days} days of per-video stats and (B) the current Gemini prompt
+You get (A) the last {days} days of per-video stats ("videos" = YouTube, "facebook.reels" =
+Facebook; either may be missing) and (B) the current Gemini prompt
 that writes every script, title and description.
 
 Do this:
 1. Find what separates the top videos from the bottom ones: topic type, title
    wording, hook (first sentence), length, average view percentage, likes,
-   comments, subscribers gained. Be concrete and cite video titles and numbers.
+   comments, subscribers gained; on Facebook plays, reach, average watch time, reactions.
+   Be concrete and cite video titles and numbers. Compare platforms where both exist.
    With fewer than 6 videos or under 1000 total views, say the data is too thin
    and propose at most one small change.
 2. Propose at most 3 SMALL, targeted edits to the prompt that should lift
-   retention (avg view %) first, then comments, then subscribers. Each edit needs
+   views first (retention / average watch time drive distribution), then comments, then followers. Each edit needs
    a reason tied to the data.
 3. Return the full revised prompt. Rules for it:
    - Every block between a line "<<<LOCKED" and a line "LOCKED>>>" must be copied
@@ -272,8 +364,20 @@ def main():
     args = ap.parse_args()
 
     days = int(env("REVIEW_DAYS", required=False, default="28"))
-    data = json.loads(Path(args.fixture).read_text()) if args.fixture else fetch_youtube(days)
-    print(f"[weekly] {len(data['videos'])} videos in the last {data['days']} days")
+    if args.fixture:
+        data = json.loads(Path(args.fixture).read_text())
+    else:
+        has_yt = all(os.environ.get(k, "").strip() for k in ("YT_CLIENT_ID", "YT_CLIENT_SECRET", "YT_REFRESH_TOKEN"))
+        has_fb = all(os.environ.get(k, "").strip() for k in ("FB_PAGE_ID", "FB_PAGE_TOKEN"))
+        if not (has_yt or has_fb):
+            raise SystemExit("[weekly] neither YouTube nor Facebook secrets are set (docs/WEEKLY_SETUP.md)")
+        data = fetch_youtube(days) if has_yt else {"channel": "(YouTube not connected)", "days": days, "videos": []}
+        if has_fb:
+            data["facebook"] = fetch_facebook(days)
+    data.setdefault("videos", [])
+    fb = data.get("facebook")
+    print(f"[weekly] YouTube: {len(data['videos'])} videos; Facebook: "
+          f"{len(fb['reels']) if fb else 'not connected'} reels; last {data['days']} days")
 
     today = dt.date.today().isoformat()
     REPORTS.mkdir(exist_ok=True)
@@ -304,7 +408,10 @@ def main():
               f"Kanal: **{data.get('channel', '?')}** · Abone: {data.get('subscribers', '?')} · "
               f"Son {data['days']} gün · {len(data['videos'])} video\n\n"
               f"**Sonuç:** {verdict}\n\n## Analiz\n\n{analysis}\n\n"
-              f"## Önerilen değişiklikler\n\n{change_md}\n\n## Videolar\n\n{table(data)}\n")
+              f"## Önerilen değişiklikler\n\n{change_md}\n\n## YouTube\n\n"
+              f"{table(data) if data['videos'] else '_YouTube bağlı değil ya da video yok._'}\n"
+              + (f"\n## Facebook Reels — {fb.get('page')} · Takipçi: {fb.get('followers')}\n\n{fb_table(fb)}\n"
+                 if fb else ""))
     (REPORTS / f"{today}.md").write_text(report)
 
     out = os.environ.get("GITHUB_OUTPUT")

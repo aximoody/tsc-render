@@ -6,7 +6,12 @@ name: weekly-optimize
 on:
   schedule:
     - cron: "17 5 * * 1"   # Mondays 05:17 UTC (08:17 Türkiye)
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      open_pr:
+        description: "Open a PR with the report/prompt change (otherwise only upload the report)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -26,9 +31,10 @@ jobs:
         id: check
         env:
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          FB_PAGE_TOKEN: ${{ secrets.FB_PAGE_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
-          if [ -z "$YT_REFRESH_TOKEN" ] || [ -z "$GEMINI_API_KEY" ]; then
+          if [ -z "$GEMINI_API_KEY" ] || { [ -z "$YT_REFRESH_TOKEN" ] && [ -z "$FB_PAGE_TOKEN" ]; }; then
             echo "::notice::Secrets not set yet (see docs/WEEKLY_SETUP.md) - skipping."
             echo "ready=false" >> "$GITHUB_OUTPUT"
           else
@@ -47,13 +53,23 @@ jobs:
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
+          FB_PAGE_TOKEN: ${{ secrets.FB_PAGE_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
           REVIEW_DAYS: ${{ vars.REVIEW_DAYS }}
         run: python3 scripts/weekly_review.py
 
-      - name: Open pull request
+      - name: Upload report
         if: steps.check.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: weekly-report
+          path: reports/
+          retention-days: 30
+
+      - name: Open pull request
+        if: steps.check.outputs.ready == 'true' && (github.event_name == 'schedule' || inputs.open_pr)
         env:
           GH_TOKEN: ${{ github.token }}
           DATE: ${{ steps.review.outputs.date }}
