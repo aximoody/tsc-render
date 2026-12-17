@@ -24,4 +24,6 @@ jobs:
           YT_CHANNEL_ID: UC0WcqjpqDsea0NlWDqfsuxg
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+          FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
+          FB_PAGE_TOKEN: ${{ secrets.FB_PAGE_TOKEN }}
         run: python3 scripts/daily_report.py

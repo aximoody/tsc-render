@@ -129,6 +129,27 @@ def snapshot(vids):
     return new
 
 
+def facebook():
+    """Last 30 days of Page reels via Graph API (None if FB secrets are missing)."""
+    if not os.environ.get("FB_PAGE_TOKEN", "").strip():
+        return None
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from weekly_review import fetch_facebook, fb_plays, fb_sum  # noqa: E402
+    fb = fetch_facebook(30)
+    reels = []
+    for v in fb["reels"]:
+        m = v["insights"]
+        avg = m.get("post_video_avg_time_watched")
+        reels.append({"published": v["published"], "title": v["title"], "url": v.get("url"),
+                      "plays": fb_plays(v), "reach": m.get("post_impressions_unique"),
+                      "avg_watch_s": round(avg / 1000, 1) if isinstance(avg, (int, float)) else None,
+                      "length_s": v.get("length_s"),
+                      "reactions": fb_sum(m.get("post_video_likes_by_reaction_type")),
+                      "follows": m.get("post_video_followers")})
+    reels.sort(key=lambda r: r["published"], reverse=True)
+    return {"followers": fb.get("followers"), "reels": reels}
+
+
 # ---------------------------------------------------------------- checks
 def health(vids):
     ok, lines = True, []
@@ -170,14 +191,19 @@ publish; views_24h = views about one day after publishing (only when history exi
 scene1 = on-screen hook (first second), scene4 = closing question.
 {data}
 
+FACEBOOK REELS (last 30 days, newest first; plays, reach, avg_watch_s vs length_s,
+reactions, follows; same videos, Facebook caption text as title). null = not connected:
+{fb}
+
 CURRENT LESSONS (already applied to the script writer):
 {lessons}
 
-IMPORTANT CONTEXT: this data is YouTube only. Facebook is the channel's main platform
-and ranks videos very differently (e.g. a child-sacrifice topic got 0 YouTube views but
-6,400 Facebook views; a ghost-ship video got 8 on YouTube but 4,200 on Facebook). So do
-NOT write lessons that avoid or prefer whole topics or themes; limit lessons to craft
-(hook wording, title style, pacing, closing question) until Facebook data is included.
+IMPORTANT CONTEXT: Facebook is the channel's main platform and ranks videos very
+differently from YouTube (e.g. a child-sacrifice topic got 0 YouTube views but 6,400
+Facebook plays). Judge performance mainly by Facebook plays, average watch time and
+follows; use YouTube as a secondary signal. If FACEBOOK REELS is null, do NOT write
+lessons that avoid or prefer whole topics or themes; limit lessons to craft (hook
+wording, title style, pacing, closing question).
 
 TASK
 1. Review YESTERDAY'S video (the newest one with age_h >= 18) against the channel's
@@ -199,7 +225,7 @@ Respond with ONLY raw JSON:
   "experiment": "..."}}"""
 
 
-def review(vids):
+def review(vids, fb=None):
     sys.path.insert(0, str(ROOT / "scripts"))
     from generate import gemini, parse  # noqa: E402
     keys = ("title", "published", "age_h", "views", "views_24h", "views_gain_last_day",
@@ -207,7 +233,9 @@ def review(vids):
     data = [{k: v.get(k) for k in keys if v.get(k) is not None} for v in vids]
     lessons = LEARN.read_text().strip() if LEARN.exists() else "(none yet)"
     d = parse(gemini(REVIEW_PROMPT.format(data=json.dumps(data, ensure_ascii=False, indent=1),
-                                          lessons=lessons)))
+                                          lessons=lessons,
+                                          fb=json.dumps(fb["reels"][:30], ensure_ascii=False)
+                                          if fb else "null")))
     les = [re.sub(r"\s+", " ", str(x)).strip() for x in d.get("lessons", []) if str(x).strip()]
     les = [x[:220] for x in les][:8]
     exp = re.sub(r"\s+", " ", str(d.get("experiment", ""))).strip()[:220]
@@ -220,6 +248,17 @@ def main():
     attach_scripts(vids)
     new_rows = snapshot(vids)
     ok, lines = health(vids)
+    fb = None
+    try:
+        fb = facebook()
+    except BaseException as e:
+        lines.append(f"⚠️ Facebook verisi alınamadı: {e}")
+    if fb:
+        if any(r["published"] == TODAY for r in fb["reels"]):
+            lines.append("✅ Facebook: bugünkü reel yayında")
+        else:
+            ok = False
+            lines.append("❌ Facebook'ta bugün yeni reel yok (Make 2. senaryoyu kontrol et).")
 
     stats = ["\n**Son videolar (izlenme / beğeni):**"]
     for v in vids[:7]:
@@ -228,9 +267,14 @@ def main():
     if prev:
         stats.append(f"\n7 günlük ortalama izlenme (bugün hariç): {sum(prev) // len(prev)}")
 
+    if fb:
+        stats.append(f"\n**Facebook (takipçi: {fb.get('followers')}) — oynatma / ort. izlenme sn / takip:**")
+        for r in fb["reels"][:7]:
+            stats.append(f"- {r['published']} · {r['plays']} / {r['avg_watch_s']} / {r['follows']} · "
+                         f"{(r['title'] or '')[:60]}")
     analysis, les, exp = "", [], ""
     try:
-        analysis, les, exp = review(vids)
+        analysis, les, exp = review(vids, fb)
     except BaseException as e:  # never lose the health report
         analysis = f"⚠️ Gemini analizi yapılamadı: {e}"
 
@@ -240,7 +284,7 @@ def main():
             + (("\n\n### Yarının senaryosuna uygulanan dersler\n"
                 + "\n".join(f"- {x}" for x in les)
                 + (f"\n\n**Yarınki deney:** {exp}" if exp else "")) if les else "")
-            + "\n\n_Instagram/Facebook: FB token girilene kadar otomatik doğrulanamıyor._")
+            + ("" if fb else "\n\n_Facebook: FB token girilene kadar otomatik doğrulanamıyor._"))
     print(body)
     if DRY:
         return
