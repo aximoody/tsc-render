@@ -103,6 +103,6 @@ Facebook + YouTube verisi ──► Gemini analizi (08:00)
 
 1. **Güvenlik:** Make webhook adresi ve Gemini anahtarı bir sohbette açıkça geçti. Make'te webhook adresini yenileyip `MAKE_CALLBACK_URL`'i güncelleyin. AI Studio'da yeni bir anahtar oluşturup `GEMINI_API_KEY`'i güncelleyin, eskisini silin.
 2. **YouTube Analytics (OAuth):** "Kaydırıp geçme" ve izlenme süresi verisi için gerekli. YouTube'da aynı videolar Facebook'tan çok daha az dağıtılıyor (adımlar WEEKLY_SETUP.md'de).
-3. **Para kazanma takibi:** Facebook takipçi ve izlenme süresinin para kazanma şartlarına uzaklığını rapora eklemek.
-4. **Instagram açıklaması:** Etiketlerin `#etiket` biçimine çevrilmesi (Make 2. senaryo).
-5. **Facebook panosundaki "Görevler":** API'de olmayan, tek seferlik ayarlar.
+3. ~~Para kazanma takibi~~ ✔ (her sabahki raporda; Facebook "İçeriklerden Para Kazanma" şartları: 10.000 takipçi + 28 günde 150.000 görüntüleme)
+4. ~~Instagram açıklaması~~ ✔ (etiketler artık `#Etiket` biçiminde; Make'e dokunulmadı)
+5. ~~Facebook "Yapılacaklar"~~ ✔ (yalnızca mesaj/yorumlar; yorumlar otomatik yanıtlanıyor)
