@@ -164,7 +164,23 @@ def facebook():
 
 
 MONEY = ROOT / "state" / "fb_followers.jsonl"
-GOAL_FOLLOWERS, GOAL_MINUTES = 5000, 60000  # Facebook in-stream ads: 5k followers + 60k min / 60 days
+# Facebook "Content Monetization" waitlist (read from the Page's Monetization page, 2026-12):
+# 10,000 followers + 150,000 unique views in the last 28 days (+ 3 reels/90 days, age 90 days, met)
+GOAL_FOLLOWERS, GOAL_VIEWS28 = 10000, 150000
+
+
+def views_28d(fb_reels_raw=None):
+    """Page unique views (reach) over 28 days; None if the metric is not available."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from weekly_review import fb_get  # noqa: E402
+    try:
+        res = fb_get(f"{os.environ['FB_PAGE_ID']}/insights", metric="page_impressions_unique",
+                     period="days_28")
+        vals = res["data"][0]["values"]
+        return int(vals[-1]["value"])
+    except Exception as e:
+        print(f"[report] page_impressions_unique unavailable: {e}")
+        return None
 
 
 def monetization(fb):
@@ -173,11 +189,19 @@ def monetization(fb):
     rows = [r for r in rows if r["date"] != TODAY] + [
         {"date": TODAY, "followers": fb["followers"], "watch_min_60d": fb["watch_min_60d"]}]
     MONEY.write_text("".join(json.dumps(r) + "\n" for r in rows[-400:]))
-    f, w = fb["followers"] or 0, fb["watch_min_60d"]
-    out = [f"\n**Para kazanma yolu (Facebook reklam şartı: {GOAL_FOLLOWERS:,} takipçi + "
-           f"60 günde {GOAL_MINUTES:,} dk izlenme):**",
-           f"- Takipçi: {f:,} / {GOAL_FOLLOWERS:,} (%{100 * f // GOAL_FOLLOWERS})",
-           f"- İzlenme süresi (son 60 gün): {w:,} / {GOAL_MINUTES:,} dk (%{100 * w // GOAL_MINUTES})"]
+    f = fb["followers"] or 0
+    v = views_28d()
+    if v is None:  # fallback: total reel plays of the last 28 days
+        cut = (dt.date.fromisoformat(TODAY) - dt.timedelta(days=28)).isoformat()
+        v, label = sum(r["plays"] or 0 for r in fb["reels"] if r["published"] >= cut), "oynatma (yaklaşık)"
+    else:
+        label = "tekil görüntüleme"
+    rows[-1]["views_28d"] = v
+    MONEY.write_text("".join(json.dumps(r) + "\n" for r in rows[-400:]))
+    out = [f"\n**Para kazanma yolu (Facebook \"İçeriklerden Para Kazanma\" bekleme listesi, 6 şarttan 4'ü tamam):**",
+           f"- Takipçi: {f:,} / {GOAL_FOLLOWERS:,} (%{100 * f / GOAL_FOLLOWERS:.1f})",
+           f"- Son 28 gün {label}: {v:,} / {GOAL_VIEWS28:,} (%{100 * v / GOAL_VIEWS28:.1f})",
+           f"- İzlenme süresi (son 60 gün): {fb['watch_min_60d']:,} dk"]
     old = next((r for r in rows if r["date"] <= (dt.date.fromisoformat(TODAY)
                                                 - dt.timedelta(days=7)).isoformat()), None)
     if old is None and len(rows) > 1:
