@@ -181,10 +181,7 @@ def monetization(fb):
     v, label = sum(r["plays"] or 0 for r in fb["reels"] if r["published"] >= cut), "oynatma (yaklaşık)"
     rows[-1]["views_28d"] = v
     MONEY.write_text("".join(json.dumps(r) + "\n" for r in rows[-400:]))
-    out = [f"\n**Para kazanma yolu (Facebook \"İçeriklerden Para Kazanma\" bekleme listesi, 6 şarttan 4'ü tamam):**",
-           f"- Takipçi: {f:,} / {GOAL_FOLLOWERS:,} (%{100 * f / GOAL_FOLLOWERS:.1f})",
-           f"- Son 28 gün {label}: {v:,} / {GOAL_VIEWS28:,} (%{100 * v / GOAL_VIEWS28:.1f})",
-           f"- İzlenme süresi (son 60 gün): {fb['watch_min_60d']:,} dk"]
+    eta, per_day = None, None
     old = next((r for r in rows if r["date"] <= (dt.date.fromisoformat(TODAY)
                                                 - dt.timedelta(days=7)).isoformat()), None)
     if old is None and len(rows) > 1:
@@ -192,11 +189,19 @@ def monetization(fb):
     if old and old["date"] != TODAY:
         days = (dt.date.fromisoformat(TODAY) - dt.date.fromisoformat(old["date"])).days
         per_day = (f - (old["followers"] or 0)) / days
-        eta = (f"~{int((GOAL_FOLLOWERS - f) / per_day)} gün" if per_day > 0 else "hesaplanamıyor (büyüme yok)")
-        out.append(f"- Günlük takipçi artışı: {per_day:+.1f} → bu hızla takipçi hedefi: {eta}")
-    else:
-        out.append("- Büyüme hızı ve tahmini süre birkaç günlük veriden sonra hesaplanacak.")
-    return out
+        eta = int((GOAL_FOLLOWERS - f) / per_day) if per_day > 0 else None
+    return {"followers": f, "views28": v, "watch60": fb["watch_min_60d"],
+            "per_day": per_day, "eta": eta}
+
+
+def n(x):
+    """Turkish thousands separator: 31847 -> 31.847"""
+    return "—" if x is None else f"{x:,}".replace(",", ".")
+
+
+def bar(frac, width=10):
+    k = max(0, min(width, round(frac * width)))
+    return "🟩" * k + "⬜" * (width - k)
 
 
 # ---------------------------------------------------------------- checks
@@ -288,7 +293,7 @@ CURRENT QUEUE:
 {queue}
 
 Respond with ONLY raw JSON:
-{{"report_tr": "Turkish markdown report for the owner: 1) Dünkü video değerlendirmesi, 2) Kanal geneli örüntüler, 3) Neyi değiştirdim ve neden, 4) Senin onayını gerektiren öneriler (only things automation cannot do, e.g. platform settings; write 'Yok' if none). Max ~250 words, plain and direct.",
+{{"report_tr": "Turkish, for the owner, as SHORT markdown bullets (no headings, no tables): exactly 4 bullets starting with these bold labels: **Dünkü video:** ..., **Örüntü:** ..., **Değiştirdiğim:** ..., **Onayın gereken:** ... ('Yok' if nothing needs the owner). Each bullet max 2 short sentences; use concrete numbers.",
   "lessons": ["..."],
   "experiment": "...",
   "topic_queue": ["...", "..."]}}"""
@@ -329,6 +334,78 @@ def review(vids, fb=None):
 
 
 # ---------------------------------------------------------------- main
+def render(ok, lines, vids, fb, money, analysis, les, exp, queue):
+    d = dt.date.fromisoformat(TODAY)
+    aylar = "Oca Şub Mar Nis May Haz Tem Ağu Eyl Eki Kas Ara".split()
+    out = [f"# {'✅' if ok else '❌'} {d.day} {aylar[d.month - 1]} {d.year} · "
+           f"{'Her şey yolunda' if ok else 'Dikkat: sorun var'}", ""]
+
+    # --- headline numbers
+    fbr = {r["published"]: r for r in (fb or {}).get("reels", [])}
+    last = vids[0] if vids else None
+    last_fb = fbr.get(last["published"][:10]) if last else None
+    if money:
+        gain = f" ({money['per_day']:+.1f}/gün)" if money.get("per_day") is not None else ""
+        out += ["| 👥 FB takipçi | ▶️ FB oynatma (28 gün) | 🎬 Son video FB | 📺 Son video YT |",
+                "|:---:|:---:|:---:|:---:|",
+                f"| **{n(money['followers'])}**{gain} | **{n(money['views28'])}** | "
+                f"**{n(last_fb and last_fb['plays'])}** | **{n(last and last['views'])}** |", ""]
+
+    # --- health
+    out += ["### 🩺 Sistem durumu", "", "| | Kontrol |", "|:---:|---|"]
+    for l in lines:
+        icon, _, text = l.partition(" ")
+        out.append(f"| {icon} | {text} |")
+    out.append("")
+
+    # --- per video, YouTube + Facebook side by side
+    out += ["### 🎬 Son 7 video", "",
+            "| Tarih | Video | FB ▶️ | FB ⏱️ sn | FB ➕takip | YT 👁️ | YT 👍 |",
+            "|---|---|---:|---:|---:|---:|---:|"]
+    for v in vids[:7]:
+        day = v["published"][:10]
+        r = fbr.get(day, {})
+        title = v["title"].replace("#shorts", "").strip()[:42]
+        out.append(f"| {day[8:10]}.{day[5:7]} | [{title}]({v['url']}) | **{n(r.get('plays'))}** | "
+                   f"{r.get('avg_watch_s') or '—'} | {n(r.get('follows'))} | {n(v['views'])} | "
+                   f"{n(v['likes'])} |" if v.get("url") else
+                   f"| {day[8:10]}.{day[5:7]} | {title} | **{n(r.get('plays'))}** | "
+                   f"{r.get('avg_watch_s') or '—'} | {n(r.get('follows'))} | {n(v['views'])} | "
+                   f"{n(v['likes'])} |")
+    out.append("")
+
+    # --- monetization
+    if money:
+        f, v = money["followers"], money["views28"]
+        eta = (f"~{money['eta']} gün" if money.get("eta") else
+               "birkaç günlük veriden sonra" if money.get("per_day") is None else "büyüme yok")
+        out += ["### 💰 Para kazanma yolu", "",
+                "_Facebook “İçeriklerden Para Kazanma”: 6 şarttan 4'ü tamam, eksik olan 2'si:_", "",
+                "| Şart | Şu an | Hedef | İlerleme |", "|---|---:|---:|---|",
+                f"| Takipçi | {n(f)} | {n(GOAL_FOLLOWERS)} | {bar(f / GOAL_FOLLOWERS)} %{100 * f / GOAL_FOLLOWERS:.1f} |",
+                f"| 28 günde görüntüleme | {n(v)} | {n(GOAL_VIEWS28)} | {bar(v / GOAL_VIEWS28)} %{100 * v / GOAL_VIEWS28:.1f} |",
+                "", f"Bu hızla takipçi hedefi: **{eta}** · İzlenme süresi (60 gün): {n(money['watch60'])} dk", ""]
+
+    # --- analysis
+    if analysis:
+        out += ["### 🧠 Analiz", "", analysis, ""]
+    if les:
+        out += ["### 🛠️ Yarının videosuna uygulanan dersler", ""]
+        out += [f"{i + 1}. {x}" for i, x in enumerate(les)]
+        if exp:
+            out += ["", f"🧪 **Deney:** {exp}"]
+        out.append("")
+    if queue:
+        out += ["### 📅 Sıradaki konular", "", "| Gün | Konu |", "|:---:|---|"]
+        for i, t in enumerate(queue):
+            day = d + dt.timedelta(days=i + 1)
+            out.append(f"| {day.day:02d}.{day.month:02d} | {t} |")
+        out.append("")
+    if not fb:
+        out.append("_Facebook verisi alınamadı._")
+    return "\n".join(out)
+
+
 def main():
     vids = youtube_rss()
     attach_scripts(vids)
@@ -346,37 +423,19 @@ def main():
             ok = False
             lines.append("❌ Facebook'ta bugün yeni reel yok (Make 2. senaryoyu kontrol et).")
 
-    stats = ["\n**Son videolar (izlenme / beğeni):**"]
-    for v in vids[:7]:
-        stats.append(f"- {v['published'][:10]} · {v['views']} / {v['likes']} · {v['title']}")
-    prev = [v["views"] for v in vids[1:8]]
-    if prev:
-        stats.append(f"\n7 günlük ortalama izlenme (bugün hariç): {sum(prev) // len(prev)}")
-
+    money = None
     if fb:
-        stats.append(f"\n**Facebook (takipçi: {fb.get('followers')}) — oynatma / ort. izlenme sn / takip:**")
-        for r in fb["reels"][:7]:
-            stats.append(f"- {r['published']} · {r['plays']} / {r['avg_watch_s']} / {r['follows']} · "
-                         f"{(r['title'] or '')[:60]}")
         try:
-            stats += monetization(fb)
+            money = monetization(fb)
         except Exception as e:
-            stats.append(f"\n⚠️ Para kazanma takibi hesaplanamadı: {e}")
+            lines.append(f"⚠️ Para kazanma takibi hesaplanamadı: {e}")
     analysis, les, exp, queue = "", [], "", []
     try:
         analysis, les, exp, queue = review(vids, fb)
     except BaseException as e:  # never lose the health report
         analysis = f"⚠️ Gemini analizi yapılamadı: {e}"
 
-    body = (f"## {TODAY} — {'✅ Her şey yolunda' if ok else '❌ Sorun var'}\n\n"
-            + "\n".join(lines) + "\n" + "\n".join(stats)
-            + ("\n\n### Analiz\n" + analysis if analysis else "")
-            + (("\n\n### Yarının senaryosuna uygulanan dersler\n"
-                + "\n".join(f"- {x}" for x in les)
-                + (f"\n\n**Yarınki deney:** {exp}" if exp else "")) if les else "")
-            + (("\n\n### Sıradaki konular\n" + "\n".join(f"{i + 1}. {t}" for i, t in
-                                                            enumerate(queue))) if queue else "")
-            + ("" if fb else "\n\n_Facebook: FB token girilene kadar otomatik doğrulanamıyor._"))
+    body = render(ok, lines, vids, fb, money, analysis, les, exp, queue)
     print(body)
     if DRY:
         return
