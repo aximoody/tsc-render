@@ -60,9 +60,18 @@ def ts(s):
 
 # ---------------------------------------------------------------- data
 def youtube_rss():
-    with urllib.request.urlopen(
-            f"https://www.youtube.com/feeds/videos.xml?channel_id={CHANNEL}", timeout=30) as r:
-        root = ET.fromstring(r.read())
+    import time
+    for attempt in range(5):
+        try:
+            with urllib.request.urlopen(
+                    f"https://www.youtube.com/feeds/videos.xml?channel_id={CHANNEL}", timeout=30) as r:
+                root = ET.fromstring(r.read())
+            break
+        except Exception as e:  # YouTube's feed returns 503/404 now and then
+            if attempt == 4:
+                raise RuntimeError(f"YouTube RSS erişilemedi: {e}")
+            print(f"[report] YouTube RSS failed ({e}), retry in 30s")
+            time.sleep(30)
     ns = {"a": "http://www.w3.org/2005/Atom", "m": "http://search.yahoo.com/mrss/",
           "yt": "http://www.youtube.com/xml/schemas/2015"}
     vids = []
@@ -422,11 +431,35 @@ def render(ok, lines, vids, fb, money, analysis, les, exp, queue):
     return "\n".join(out)
 
 
+def already_reported():
+    """Scheduled backups: skip if today's report was already posted."""
+    if os.environ.get("GITHUB_EVENT_NAME") != "schedule":
+        return False
+    try:
+        issues = gh("issue", "list", "-R", REPO, "--state", "open", "--search",
+                    f"in:title \"{ISSUE_TITLE}\"", "--json", "number,title")
+        num = next(i["number"] for i in issues if i["title"] == ISSUE_TITLE)
+        last = gh("api", f"repos/{REPO}/issues/{num}/comments?per_page=100")
+        return any(c["created_at"][:10] == TODAY for c in last)
+    except Exception:
+        return False
+
+
 def main():
-    vids = youtube_rss()
+    if already_reported():
+        print("[report] today's report already posted, skipping")
+        return
+    yt_err = None
+    try:
+        vids = youtube_rss()
+    except RuntimeError as e:
+        vids, yt_err = [], str(e)
     attach_scripts(vids)
     new_rows = snapshot(vids)
     ok, lines = health(vids)
+    if yt_err:  # do not raise a false alarm about YouTube when only the feed is down
+        lines = [l for l in lines if "YouTube" not in l] + [f"⚠️ {yt_err} (YouTube verisi bu raporda yok)"]
+        ok = all(not l.startswith("❌") for l in lines)
     fb = None
     try:
         fb = facebook()

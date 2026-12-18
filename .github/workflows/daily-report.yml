@@ -5,7 +5,9 @@ name: daily-report
 # Turkish report as a comment on the "Günlük rapor" issue (emailed by GitHub).
 on:
   schedule:
-    - cron: "0 5 * * *"   # 05:00 UTC = 08:00 TR
+    - cron: "0 5 * * *"    # 08:00 TR
+    - cron: "30 6 * * *"   # 09:30 TR backup (GitHub cron can be hours late)
+    - cron: "0 9 * * *"    # 12:00 TR backup; a backup skips if today's report exists
   workflow_dispatch:
 
 permissions:
