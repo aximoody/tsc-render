@@ -208,9 +208,10 @@ def bar(frac, width=10):
 def health(vids):
     ok, lines = True, []
     runs = gh("api", f"repos/{REPO}/actions/workflows/daily.yml/runs?per_page=5&event=schedule")
-    run = next((r for r in runs.get("workflow_runs", []) if r["created_at"][:10] == TODAY), None)
+    since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    run = next((r for r in runs.get("workflow_runs", []) if r["created_at"] >= since), None)
     if not run:
-        lines.append("⚠️ Bugün zamanlanmış `daily-short` çalışması yok (release'e bakılıyor).")
+        lines.append("⚠️ Son 24 saatte zamanlanmış `daily-short` çalışması yok (release'e bakılıyor).")
     elif run["conclusion"] != "success":
         ok = False
         lines.append(f"❌ `daily-short` başarısız: {run['conclusion']} ([log]({run['html_url']}))")
@@ -220,7 +221,11 @@ def health(vids):
     rels = gh("api", f"repos/{REPO}/releases?per_page=5")
     rel = next((r for r in rels if (r.get("published_at") or "")[:10] == TODAY), None)
     if rel:
-        lines.append(f"✅ Release: [{rel['tag_name']}]({rel['html_url']})")
+        t = dt.datetime.fromisoformat(rel["published_at"].replace("Z", "+00:00")) + dt.timedelta(hours=3)
+        late = t.hour * 60 + t.minute - (4 * 60)
+        lines.append(f"{'✅' if late <= 30 else '⚠️'} Yayın saati: **{t:%H:%M} TR**"
+                     f"{'' if late <= 30 else f' (hedef 04:00, {late} dk geç)'} · "
+                     f"[{rel['tag_name']}]({rel['html_url']})")
     else:
         ok = False
         lines.append("❌ Bugün release oluşmamış.")

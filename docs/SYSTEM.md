@@ -13,8 +13,8 @@ Son güncelleme: 2026-12-17
 
 | Saat (TR) | UTC | İş | Dosya |
 |---|---|---|---|
-| 03:40 | 00:40 | Video üretimi: konu, senaryo (Gemini), klipler (Pexels), seslendirme, render, release. Ardından Make webhook'u çağrılır. | `.github/workflows/daily.yml`, `scripts/generate.py` |
-| ~03:45 | | Make 2. senaryo ("TSC — Publish") videoyu YouTube, Instagram ve Facebook'a yükler. | Make |
+| 23:00 → **04:00** | 20:00 → 01:00 | Video 23:00'te üretilir, **tam 04:00'te yayınlanır** (ABD: 20:00 New York / 17:00 LA). GitHub gecikmesine karşı 02:00'de yedek tetikleme var, son 14 saatte video çıktıysa tekrar yayınlamaz. Üretim: konu, senaryo (Gemini), klipler (Pexels), seslendirme, render, release. Ardından Make webhook'u çağrılır. | `.github/workflows/daily.yml`, `scripts/generate.py` |
+| ~04:05 | | Make 2. senaryo ("TSC — Publish") videoyu YouTube, Instagram ve Facebook'a yükler. | Make |
 | 08:00 | 05:00 | Günlük analiz: sağlık kontrolü, metrikler, Gemini değerlendirmesi, dersler, konu kuyruğu, rapor. | `.github/workflows/daily-report.yml`, `scripts/daily_report.py` |
 | 10:15, 21:15 | 07:15, 18:15 | Facebook yorumlarına yanıt verir ve yorumları beğenir. | `.github/workflows/comments.yml`, `scripts/reply_comments.py` |
 | Haftalık | | YouTube/Facebook raporu ve prompt önerisi (PR). YouTube OAuth girilene kadar kısmi çalışır. | `.github/workflows/weekly-optimize.yml` |
@@ -67,6 +67,7 @@ Facebook + YouTube verisi ──► Gemini analizi (08:00)
 |---|---|---|
 | `PIPELINE_MODE` | `live` | `off` yapılırsa gece video üretimi durur |
 | `REPLY_MODE` | `live` | `dry` yapılırsa yorum yanıtları paylaşılmaz, sadece loglanır |
+| `PUBLISH_UTC` | (boş = `01:00`) | Yayın saati, UTC. 04:00 TR = `01:00` |
 | `GEMINI_MODEL` | `gemini-3.8-flash` | Ana model. Yoğunlukta `gemini-3.5-flash-lite`'a otomatik geçer. |
 
 ## 5. Dış hizmetler

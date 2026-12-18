@@ -8,9 +8,15 @@ name: daily-short
 #   (unset) / off -> scheduled runs do nothing (Make still generates)
 #   live          -> scheduled runs publish
 # Manual runs choose dry (render only, download from the run page) or live.
+#
+# Timing: GitHub's scheduled runs can start hours late, so the video is rendered
+# early (23:00 TR, backup 02:00 TR) and the job then WAITS until the publish time
+# (repository variable PUBLISH_UTC, default "01:00" = 04:00 TR = 20:00 New York).
+# A run that finds a release from the last 14 hours does nothing (no double posts).
 on:
   schedule:
-    - cron: "40 0 * * *"   # 00:40 UTC daily
+    - cron: "0 20 * * *"   # 23:00 TR: render, then wait for publish time
+    - cron: "0 23 * * *"   # 02:00 TR: backup if the first one never fired
   workflow_dispatch:
     inputs:
       mode:
@@ -33,14 +39,25 @@ concurrency:
 jobs:
   short:
     runs-on: ubuntu-latest
+    timeout-minutes: 350
     steps:
       - name: Decide mode
         id: mode
         env:
           INPUT_MODE: ${{ inputs.mode }}
           VAR_MODE: ${{ vars.PIPELINE_MODE }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then M="$INPUT_MODE"; else M="${VAR_MODE:-off}"; fi
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "$M" = "live" ]; then
+            SINCE=$(date -u -d '14 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+            RECENT=$(gh api "repos/${{ github.repository }}/releases?per_page=5" \
+                     --jq "[.[] | select(.created_at > \"$SINCE\")] | length")
+            if [ "$RECENT" != "0" ]; then
+              echo "::notice::A video was already published in the last 14 hours; skipping."
+              M=off
+            fi
+          fi
           echo "mode=$M" >> "$GITHUB_OUTPUT"
           echo "::notice::mode=$M"
 
@@ -87,6 +104,23 @@ jobs:
             job.json
             script.json
           retention-days: 7
+
+      - name: Wait for publish time
+        if: steps.mode.outputs.mode == 'live' && github.event_name == 'schedule'
+        env:
+          PUBLISH_UTC: ${{ vars.PUBLISH_UTC || '01:00' }}
+        run: |
+          NOW=$(date -u +%s)
+          T=$(date -u -d "today $PUBLISH_UTC" +%s)
+          # rendered in the evening -> publish time is tomorrow
+          if [ $((T - NOW)) -lt -43200 ]; then T=$(date -u -d "tomorrow $PUBLISH_UTC" +%s); fi
+          WAIT=$((T - NOW))
+          if [ "$WAIT" -gt 0 ]; then
+            echo "::notice::Waiting $((WAIT / 60)) min until $PUBLISH_UTC UTC"
+            sleep "$WAIT"
+          else
+            echo "::notice::Publish time already passed (late start), publishing now"
+          fi
 
       - name: Publish as release asset
         id: publish
