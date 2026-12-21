@@ -141,6 +141,22 @@ def snapshot(vids):
     return new
 
 
+def retention(graph, length):
+    """FB retention graph (share of viewers still watching per interval) ->
+    % still watching at 3 s, at the halfway point and at the end."""
+    if not isinstance(graph, dict) or not graph:
+        return None
+    pts = sorted((int(k), float(v)) for k, v in graph.items() if str(k).isdigit())
+    if not pts:
+        return None
+    last = pts[-1][0] or 1
+    def at(frac):
+        k = round(frac * last)
+        return round(100 * min(pts, key=lambda p: abs(p[0] - k))[1])
+    sec3 = (3 / length) if isinstance(length, (int, float)) and length else 0.12
+    return {"at_3s": at(min(sec3, 1)), "half": at(0.5), "end": at(1.0)}
+
+
 def facebook():
     """Last 30 days of Page reels via Graph API (None if FB secrets are missing)."""
     if not os.environ.get("FB_PAGE_TOKEN", "").strip():
@@ -167,7 +183,8 @@ def facebook():
                       "avg_watch_s": round(avg / 1000, 1) if isinstance(avg, (int, float)) else None,
                       "length_s": v.get("length_s"),
                       "reactions": fb_sum(m.get("post_video_likes_by_reaction_type")),
-                      "follows": m.get("post_video_followers")})
+                      "follows": m.get("post_video_followers"),
+                      "retention": retention(m.get("post_video_retention_graph"), v.get("length_s"))})
     reels.sort(key=lambda r: r["published"], reverse=True)
     return {"followers": fb.get("followers"), "reels": reels,
             "watch_min_60d": round(watch_s / 60)}
@@ -464,6 +481,10 @@ def already_reported():
 
 
 def main():
+    if DRY and os.environ.get("FB_PAGE_TOKEN"):
+        for r in facebook()["reels"][:12]:
+            print("[retention]", r["published"], r["plays"], r["length_s"], r["retention"],
+                  (r["title"] or "")[:50])
     if already_reported():
         print("[report] today's report already posted, skipping")
         return
