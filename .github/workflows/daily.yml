@@ -52,7 +52,7 @@ jobs:
           if [ "${{ github.event_name }}" = "schedule" ] && [ "$M" = "live" ]; then
             SINCE=$(date -u -d '14 hours ago' +%Y-%m-%dT%H:%M:%SZ)
             RECENT=$(gh api "repos/${{ github.repository }}/releases?per_page=5" \
-                     --jq "[.[] | select(.created_at > \"$SINCE\")] | length")
+                     --jq "[.[] | select((.published_at // \"\") > \"$SINCE\")] | length")
             if [ "$RECENT" != "0" ]; then
               echo "::notice::A video was already published in the last 14 hours; skipping."
               M=off
