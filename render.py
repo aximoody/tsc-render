@@ -138,7 +138,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Main,{font},74,&H00E8D28C,&H000000FF,&H00202020,&H90000000,1,0,0,0,100,100,1,0,1,5,3,2,90,90,500,1
+Style: Main,{font},74,&H008CD2E8,&H000000FF,&H00202020,&H90000000,1,0,0,0,100,100,1,0,1,5,3,2,90,90,500,1
 Style: Hook,{font},88,&H00FFFFFF,&H000000FF,&H00202020,&H90000000,1,0,0,0,100,100,1,0,1,6,3,2,70,70,500,1
 Style: Badge,{font},44,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,1,0,0,0,100,100,2,0,3,12,0,8,60,60,230,1
 Style: Question,{font},88,&H00FFFFFF,&H000000FF,&H00202020,&HA0000000,1,0,0,0,100,100,1,0,3,18,0,5,80,80,0,1
@@ -166,7 +166,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         lines.append(f"Dialogue: 0,{ass_time(start)},{ass_time(end)},{style},,0,0,0,,{text}")
         t = end
     if case and t > BADGE_FROM + 2:
-        badge = "{\\fad(300,0)}" + f"CASE #{case}  ·  + FOLLOW for a new case daily"
+        badge = "{\\fad(300,0)}" + f"CASE #{case}\\N+ FOLLOW for a new case every day"
         lines.append(f"Dialogue: 1,{ass_time(BADGE_FROM)},{ass_time(t)},Badge,,0,0,0,,{badge}")
     Path(out_path).write_text(header + "\n".join(lines) + "\n", encoding="utf-8")
     return out_path, t  # t == total duration
