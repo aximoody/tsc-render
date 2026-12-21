@@ -112,7 +112,21 @@ def render_scene(src_clip, duration, out_path):
     return out_path
 
 
-def build_ass(scenes, font, out_path):
+# Follow prompt: viewer data (Dec 2026) showed only 3-11% of Facebook viewers reach the
+# end of a video, so a follow ask placed only in the caption/end card is never seen.
+# A small top badge appears right after the hook (never on the first frame) and stays.
+BADGE_FROM = 3.0
+SERIES_START = "2026-07-01"  # first daily video; the case number counts days since
+
+
+def case_number(job):
+    import datetime as _dt
+    if job.get("case"):
+        return int(job["case"])
+    return (_dt.date.today() - _dt.date.fromisoformat(SERIES_START)).days + 1
+
+
+def build_ass(scenes, font, out_path, case=None):
     """Build a styled ASS subtitle file, one caption block per scene, timed sequentially."""
     # Gilded Cipher vibe: warm gold text, heavy outline + soft shadow, lower third.
     header = f"""[Script Info]
@@ -126,6 +140,7 @@ ScaledBorderAndShadow: yes
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Main,{font},74,&H00E8D28C,&H000000FF,&H00202020,&H90000000,1,0,0,0,100,100,1,0,1,5,3,2,90,90,500,1
 Style: Hook,{font},88,&H00FFFFFF,&H000000FF,&H00202020,&H90000000,1,0,0,0,100,100,1,0,1,6,3,2,70,70,500,1
+Style: Badge,{font},44,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,1,0,0,0,100,100,2,0,3,12,0,8,60,60,230,1
 Style: Question,{font},88,&H00FFFFFF,&H000000FF,&H00202020,&HA0000000,1,0,0,0,100,100,1,0,3,18,0,5,80,80,0,1
 
 [Events]
@@ -150,6 +165,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             style = "Main"
         lines.append(f"Dialogue: 0,{ass_time(start)},{ass_time(end)},{style},,0,0,0,,{text}")
         t = end
+    if case and t > BADGE_FROM + 2:
+        badge = "{\\fad(300,0)}" + f"CASE #{case}  ·  + FOLLOW for a new case daily"
+        lines.append(f"Dialogue: 1,{ass_time(BADGE_FROM)},{ass_time(t)},Badge,,0,0,0,,{badge}")
     Path(out_path).write_text(header + "\n".join(lines) + "\n", encoding="utf-8")
     return out_path, t  # t == total duration
 
@@ -244,7 +262,7 @@ def main():
         print(f"[render] scene {i} ok ({sc['duration']}s)")
 
     # 2. captions
-    ass, total = build_ass(scenes, font, os.path.join(work, "caps.ass"))
+    ass, total = build_ass(scenes, font, os.path.join(work, "caps.ass"), case=case_number(job))
     print(f"[render] captions built, total {total:.1f}s")
 
     # 3. concat video
