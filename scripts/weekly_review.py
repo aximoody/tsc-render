@@ -216,6 +216,7 @@ def fetch_facebook(days):
         out.append({
             "id": r["id"],
             "published": (r.get("created_time") or "")[:10],
+            "created_time": r.get("created_time") or "",
             "length_s": r.get("length"),
             "title": (r.get("description") or "").split("#")[0].strip()[:80] or r["id"],
             "url": r.get("permalink_url"),

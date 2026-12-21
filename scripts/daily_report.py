@@ -161,7 +161,8 @@ def facebook():
         if v["published"] < cutoff:
             continue
         avg = m.get("post_video_avg_time_watched")
-        reels.append({"published": v["published"], "title": v["title"], "url": v.get("url"),
+        reels.append({"published": v["published"], "created": v.get("created_time", ""),
+                      "title": v["title"], "url": v.get("url"),
                       "plays": fb_plays(v), "reach": m.get("post_impressions_unique"),
                       "avg_watch_s": round(avg / 1000, 1) if isinstance(avg, (int, float)) else None,
                       "length_s": v.get("length_s"),
@@ -199,6 +200,8 @@ def monetization(fb):
         days = (dt.date.fromisoformat(TODAY) - dt.date.fromisoformat(old["date"])).days
         per_day = (f - (old["followers"] or 0)) / days
         eta = int((GOAL_FOLLOWERS - f) / per_day) if per_day > 0 else None
+        if eta and eta > 3650:
+            eta = None  # "10+ years" is not a useful forecast
     return {"followers": f, "views28": v, "watch60": fb["watch_min_60d"],
             "per_day": per_day, "eta": eta}
 
@@ -366,9 +369,23 @@ def render(ok, lines, vids, fb, money, analysis, les, exp, queue):
            f"{'Her şey yolunda' if ok else 'Dikkat: sorun var'}", ""]
 
     # --- headline numbers
-    fbr = {r["published"]: r for r in (fb or {}).get("reels", [])}
+    def fb_for(yt):
+        """Facebook reel posted closest in time (within 3 h) to this YouTube upload."""
+        try:
+            t = ts(yt["published"])
+        except Exception:
+            return {}
+        best, gap = {}, 3 * 3600
+        for r in (fb or {}).get("reels", []):
+            try:
+                g = abs((dt.datetime.strptime(r["created"], "%Y-%m-%dT%H:%M:%S%z") - t).total_seconds())
+            except Exception:
+                continue
+            if g < gap:
+                best, gap = r, g
+        return best
     last = vids[0] if vids else None
-    last_fb = fbr.get(last["published"][:10]) if last else None
+    last_fb = fb_for(last) if last else None
     if money:
         gain = f" ({money['per_day']:+.1f}/gün)" if money.get("per_day") is not None else ""
         out += ["| 👥 FB takipçi | ▶️ FB oynatma (28 gün) | 🎬 Son video FB | 📺 Son video YT |",
@@ -389,7 +406,7 @@ def render(ok, lines, vids, fb, money, analysis, les, exp, queue):
             "|---|---|---:|---:|---:|---:|---:|"]
     for v in vids[:7]:
         day = v["published"][:10]
-        r = fbr.get(day, {})
+        r = fb_for(v)
         title = v["title"].replace("#shorts", "").strip()[:42]
         out.append(f"| {day[8:10]}.{day[5:7]} | [{title}]({v['url']}) | **{n(r.get('plays'))}** | "
                    f"{r.get('avg_watch_s') or '—'} | {n(r.get('follows'))} | {n(v['views'])} | "
@@ -403,7 +420,8 @@ def render(ok, lines, vids, fb, money, analysis, les, exp, queue):
     if money:
         f, v = money["followers"], money["views28"]
         eta = (f"~{money['eta']} gün" if money.get("eta") else
-               "birkaç günlük veriden sonra" if money.get("per_day") is None else "büyüme yok")
+               "birkaç günlük veriden sonra" if money.get("per_day") is None else
+               f"bu hızla 10 yıldan fazla (günde {money['per_day']:+.1f}); takipçi dönüşümü artmalı")
         out += ["### 💰 Para kazanma yolu", "",
                 "_Facebook “İçeriklerden Para Kazanma”: 6 şarttan 4'ü tamam, eksik olan 2'si:_", "",
                 "| Şart | Şu an | Hedef | İlerleme |", "|---|---:|---:|---|",
