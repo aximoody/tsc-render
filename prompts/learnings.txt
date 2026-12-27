@@ -6,4 +6,4 @@
 - Keep total video duration strictly between 20 and 22 seconds to maximize full watch percentage.
 - Ban passive voice and generic phrases like 'archaeologists discovered' from the first two scenes.
 - Highlight a preserved biological feature like hair, brain, or skin in Scene 2.
-EXPERIMENT FOR THIS VIDEO: Describe the specific burial weapon or binding material in under four words in Scene 3.
+EXPERIMENT FOR THIS VIDEO: State the corpse's exact underwater depth or mountain elevation in Scene 2.
