@@ -74,6 +74,44 @@ def pending_comments(replied):
     return out
 
 
+QUEUE = ROOT / "state" / "topic_queue.txt"
+OPENER_DAYS = 2
+
+
+def next_topic():
+    if QUEUE.exists():
+        for t in QUEUE.read_text().splitlines():
+            if t.strip():
+                return t.strip()
+    return ""
+
+
+def post_openers():
+    """Page's own first comment on each new reel: teases the next case and asks for
+    a follow (41k viewers/month but ~2 follows/day: the follow ask has to be explicit
+    and give a reason). One per reel, detected via the Page's own top-level comment."""
+    since = int((dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=OPENER_DAYS)).timestamp())
+    reels = graph(f"{PAGE}/video_reels", fields="id,created_time", since=since,
+                  limit=10).get("data", [])
+    topic = next_topic()
+    text = (f"Next case: {topic}. Follow the page so it shows up in your feed."
+            if topic else "A new unsolved case every day. Follow the page so the next one "
+                          "shows up in your feed.")
+    posted = 0
+    for r in reels:
+        res = graph(f"{r['id']}/comments", filter="toplevel", limit=100, fields="from{id}")
+        if any((c.get("from") or {}).get("id") == PAGE for c in res.get("data", [])):
+            continue
+        print(f"[opener] {r['id']}: {text}")
+        if LIVE:
+            try:
+                graph(f"{r['id']}/comments", "POST", message=text)
+                posted += 1
+            except RuntimeError as e:
+                print(f"  (opener failed: {e})")
+    print(f"[opener] posted {posted}")
+
+
 PROMPT = """You manage the Facebook page of "The Secret Codex", a channel of short videos
 about real unsolved historical and archaeological mysteries. Each video ends by asking
 viewers for their own theory. Write a reply to each viewer comment below.
@@ -102,6 +140,10 @@ def main():
     if not (PAGE and TOKEN):
         print("[reply] FB secrets missing, skipping")
         return
+    try:
+        post_openers()
+    except RuntimeError as e:
+        print(f"[opener] skipped: {e}")
     replied = set(STATE.read_text().split()) if STATE.exists() else set()
     items = pending_comments(replied)[:LIMIT]
     print(f"[reply] {len(items)} comment(s) to answer (mode={'live' if LIVE else 'dry'})")
