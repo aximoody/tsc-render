@@ -57,8 +57,8 @@ def todays_topic():
                 f.write(items[0] + "\n")
             return items[0]
     topics = [t.strip() for t in TOPICS.read_text().splitlines() if t.strip()]
-    day = int(time.time() // 86400)
-    return topics[day % len(topics)]
+    slot = int(time.time() // 43200)  # two videos a day -> rotate every 12 hours
+    return topics[slot % len(topics)]
 
 
 def ig_hashtags(tags, caption, limit=8):

@@ -12,11 +12,16 @@ name: daily-short
 # Timing: GitHub's scheduled runs can start hours late, so the video is rendered
 # early (23:00 TR, backup 02:00 TR) and the job then WAITS until the publish time
 # (repository variable PUBLISH_UTC, default "01:00" = 04:00 TR = 20:00 New York).
-# A run that finds a release from the last 14 hours does nothing (no double posts).
+# Two slots a day (Dec 2026): A publishes at PUBLISH_UTC (default 01:00 = 04:00 TR),
+# B at PUBLISH2_UTC (default 13:00 = 16:00 TR = 08:00 New York).
+# A run that finds a release published since 6 hours before its own slot's publish
+# time does nothing (no double posts; the other slot's video does not count).
 on:
   schedule:
-    - cron: "0 20 * * *"   # 23:00 TR: render, then wait for publish time
-    - cron: "0 23 * * *"   # 02:00 TR: backup if the first one never fired
+    - cron: "0 20 * * *"   # slot A 23:00 TR: render, then wait for PUBLISH_UTC (04:00 TR)
+    - cron: "0 23 * * *"   # slot A 02:00 TR: backup if the first one never fired
+    - cron: "0 8 * * *"    # slot B 11:00 TR: render, then wait for PUBLISH2_UTC (16:00 TR)
+    - cron: "0 10 * * *"   # slot B 13:00 TR: backup
   workflow_dispatch:
     inputs:
       mode:
@@ -47,19 +52,31 @@ jobs:
           INPUT_MODE: ${{ inputs.mode }}
           VAR_MODE: ${{ vars.PIPELINE_MODE }}
           GH_TOKEN: ${{ github.token }}
+          CRON: ${{ github.event.schedule }}
+          PUB_A: ${{ vars.PUBLISH_UTC || '01:00' }}
+          PUB_B: ${{ vars.PUBLISH2_UTC || '13:00' }}
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then M="$INPUT_MODE"; else M="${VAR_MODE:-off}"; fi
+          case "$CRON" in
+            "0 8 * * *"|"0 10 * * *") PUB="$PUB_B" ;;
+            *) PUB="$PUB_A" ;;
+          esac
+          NOW=$(date -u +%s)
+          T=$(date -u -d "today $PUB" +%s)
+          # rendered in the evening -> publish time is tomorrow
+          if [ $((T - NOW)) -lt -43200 ]; then T=$(date -u -d "tomorrow $PUB" +%s); fi
+          echo "publish_ts=$T" >> "$GITHUB_OUTPUT"
           if [ "${{ github.event_name }}" = "schedule" ] && [ "$M" = "live" ]; then
-            SINCE=$(date -u -d '14 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+            SINCE=$(date -u -d "@$((T - 21600))" +%Y-%m-%dT%H:%M:%SZ)
             RECENT=$(gh api "repos/${{ github.repository }}/releases?per_page=5" \
                      --jq "[.[] | select((.published_at // \"\") > \"$SINCE\")] | length")
             if [ "$RECENT" != "0" ]; then
-              echo "::notice::A video was already published in the last 14 hours; skipping."
+              echo "::notice::This slot's video was already published (since $SINCE); skipping."
               M=off
             fi
           fi
           echo "mode=$M" >> "$GITHUB_OUTPUT"
-          echo "::notice::mode=$M"
+          echo "::notice::mode=$M publish_at=$(date -u -d @$T +%H:%M) UTC"
 
       - uses: actions/checkout@v4
         if: steps.mode.outputs.mode != 'off'
@@ -108,15 +125,11 @@ jobs:
       - name: Wait for publish time
         if: steps.mode.outputs.mode == 'live' && github.event_name == 'schedule'
         env:
-          PUBLISH_UTC: ${{ vars.PUBLISH_UTC || '01:00' }}
+          T: ${{ steps.mode.outputs.publish_ts }}
         run: |
-          NOW=$(date -u +%s)
-          T=$(date -u -d "today $PUBLISH_UTC" +%s)
-          # rendered in the evening -> publish time is tomorrow
-          if [ $((T - NOW)) -lt -43200 ]; then T=$(date -u -d "tomorrow $PUBLISH_UTC" +%s); fi
-          WAIT=$((T - NOW))
+          WAIT=$((T - $(date -u +%s)))
           if [ "$WAIT" -gt 0 ]; then
-            echo "::notice::Waiting $((WAIT / 60)) min until $PUBLISH_UTC UTC"
+            echo "::notice::Waiting $((WAIT / 60)) min until $(date -u -d @$T +%H:%M) UTC"
             sleep "$WAIT"
           else
             echo "::notice::Publish time already passed (late start), publishing now"

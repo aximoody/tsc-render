@@ -40,7 +40,7 @@ VIDEOS = ROOT / "state" / "videos.json"
 LEARN = ROOT / "prompts" / "learnings.txt"
 TOPICS = ROOT / "prompts" / "topics.txt"
 QUEUE = ROOT / "state" / "topic_queue.txt"
-QUEUE_LEN = 7
+QUEUE_LEN = 14  # two videos a day -> one week
 
 
 def gh(*args, parse=True):
@@ -456,10 +456,12 @@ def render(ok, lines, vids, fb, money, analysis, les, exp, queue):
             out += ["", f"🧪 **Deney:** {EXPERIMENT_TR or exp}"]
         out.append("")
     if queue:
-        out += ["### 📅 Sıradaki konular", "", "| Gün | Konu |", "|:---:|---|"]
+        out += ["### 📅 Sıradaki konular", "", "| Gün | Saat | Konu |", "|:---:|:---:|---|"]
         for i, t in enumerate(queue):
-            day = d + dt.timedelta(days=i + 1)
-            out.append(f"| {day.day:02d}.{day.month:02d} | {t} |")
+            # report runs after the 04:00 video: next is 16:00 today, then 04:00 tomorrow...
+            day = d + dt.timedelta(days=(i + 1) // 2)
+            hour = "16:00" if i % 2 == 0 else "04:00"
+            out.append(f"| {day.day:02d}.{day.month:02d} | {hour} | {t} |")
         out.append("")
     if not fb:
         out.append("_Facebook verisi alınamadı._")
