@@ -40,7 +40,7 @@ VIDEOS = ROOT / "state" / "videos.json"
 LEARN = ROOT / "prompts" / "learnings.txt"
 TOPICS = ROOT / "prompts" / "topics.txt"
 QUEUE = ROOT / "state" / "topic_queue.txt"
-QUEUE_LEN = 14  # two videos a day -> one week
+QUEUE_LEN = 14  # two weeks; near-copies of recent videos get postponed
 
 
 def gh(*args, parse=True):
@@ -319,6 +319,10 @@ TASK
    Sedlec). About 2 out of 3 should follow the winning pattern in the data;
    about 1 out of 3 should test a different kind of mystery, so the channel keeps
    learning. You may keep good entries from CURRENT QUEUE.
+   VARIETY IS REQUIRED: Meta demonetizes pages that post template content. Never put two
+   topics of the same kind (e.g. two frozen mummies, two submerged skeletons) within 14
+   entries, and mix subjects: ships, ruins, artifacts, cities, vanished people, bodies.
+   Lessons must not force the same setting, body type or sentence pattern on every video.
 
 ALREADY USED (do not repeat):
 {used}
@@ -458,10 +462,8 @@ def render(ok, lines, vids, fb, money, analysis, les, exp, queue):
     if queue:
         out += ["### 📅 Sıradaki konular", "", "| Gün | Saat | Konu |", "|:---:|:---:|---|"]
         for i, t in enumerate(queue):
-            # report runs after the 04:00 video: next is 16:00 today, then 04:00 tomorrow...
-            day = d + dt.timedelta(days=(i + 1) // 2)
-            hour = "16:00" if i % 2 == 0 else "04:00"
-            out.append(f"| {day.day:02d}.{day.month:02d} | {hour} | {t} |")
+            day = d + dt.timedelta(days=i + 1)
+            out.append(f"| {day.day:02d}.{day.month:02d} | 04:00 | {t} |")
         out.append("")
     if not fb:
         out.append("_Facebook verisi alınamadı._")

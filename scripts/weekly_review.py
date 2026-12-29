@@ -286,7 +286,7 @@ def table(data):
 # -------------------------------------------------------------------- Gemini
 
 INSTRUCTIONS = """You are the growth analyst for "TheSecretCodex", an automated English
-short-video channel: two ~20 s unsolved-mystery videos per day (04:00 and 16:00 TR), posted to YouTube Shorts and
+short-video channel: one ~20 s unsolved-mystery video per day (04:00 TR), posted to YouTube Shorts and
 Facebook Reels (same file), stock footage, TTS narration, burned-in captions, closing
 open-ended question. The owner's goal is maximum views; Facebook currently drives most views.
 

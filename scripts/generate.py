@@ -15,6 +15,7 @@ Env: GEMINI_API_KEY, PEXELS_API, optional GEMINI_MODEL (default gemini-2.5-flash
      optional TOPIC_OVERRIDE (for tests).
 """
 
+import base64
 import datetime as dt
 import json
 import os
@@ -43,6 +44,40 @@ FALLBACKS = ["dark fog night", "old ruins mist", "stormy sea", "abandoned buildi
              "candle dark room", "snowy mountains night"]
 
 
+STOP = {"the", "of", "a", "an", "in", "at", "with", "and", "on", "from", "to", "its",
+        "found", "shorts", "mount", "s"}
+
+
+def similarity(a, b, common_only=False):
+    """Word overlap 0..1. common_only drops proper nouns, so 'The frozen child mummy of
+    Mount Aconcagua' and '... of Cerro El Plomo' count as the same story."""
+    def words(t):
+        w = re.findall(r"[A-Za-z]+", t)
+        if common_only:
+            w = [x for x in w if x[0].islower()]
+        return {x.lower() for x in w} - STOP
+    x, y = words(a), words(b)
+    return len(x & y) / len(x | y) if x and y else 0.0
+
+
+def recent_history(n):
+    if not HISTORY.exists():
+        return []
+    return [json.loads(l) for l in HISTORY.read_text().splitlines() if l.strip()][-n:]
+
+
+def pick_from_queue(items):
+    """First queued topic that is not a near-copy of the last 14 videos. Meta stops
+    paying pages that post template content in volume (rule added 17 Dec 2026)."""
+    recent = [h.get("topic", "") for h in recent_history(14)]
+    for t in items:
+        clash = next((r for r in recent if similarity(t, r, common_only=True) >= 0.5), None)
+        if not clash:
+            return t
+        print(f"[gen] topic '{t}' too close to recent '{clash}', postponed")
+    return items[0]
+
+
 def todays_topic():
     override = os.environ.get("TOPIC_OVERRIDE", "").strip()
     if override:
@@ -52,12 +87,14 @@ def todays_topic():
         items = [t.strip() for t in queue.read_text().splitlines() if t.strip()]
         if items:
             # live runs commit state/, so the next run gets the next topic
-            queue.write_text("".join(t + "\n" for t in items[1:]))
+            topic = pick_from_queue(items)
+            items.remove(topic)
+            queue.write_text("".join(t + "\n" for t in items))
             with TOPICS.open("a") as f:
-                f.write(items[0] + "\n")
-            return items[0]
+                f.write(topic + "\n")
+            return topic
     topics = [t.strip() for t in TOPICS.read_text().splitlines() if t.strip()]
-    slot = int(time.time() // 43200)  # two videos a day -> rotate every 12 hours
+    slot = int(time.time() // 86400)
     return topics[slot % len(topics)]
 
 
@@ -74,26 +111,31 @@ def ig_hashtags(tags, caption, limit=8):
     return " ".join("#" + h for h in out[:limit])
 
 
-def gemini(prompt_text):
+def gemini(prompt_text, images=(), temperature=0.9):
     """Ask Gemini; on overload/outage fall back to a lighter free model."""
     main = os.environ.get("GEMINI_MODEL", "").strip() or "gemini-2.5-flash"
     fallback = os.environ.get("GEMINI_FALLBACK_MODEL", "").strip() or "gemini-3.5-flash-lite"
+    parts = [{"text": prompt_text}]
+    for label, jpg in images:
+        parts += [{"text": label}, {"inline_data": {"mime_type": "image/jpeg",
+                                                    "data": base64.b64encode(jpg).decode()}}]
     last = None
     for model in dict.fromkeys([main, fallback]):
         try:
-            return _gemini_call(model, prompt_text)
+            return _gemini_call(model, parts, temperature)
         except RuntimeError as e:
             last = e
             print(f"[gen] {model} unavailable ({e}); trying fallback")
     raise SystemExit(f"[gen] Gemini failed on all models: {last}")
 
 
-def _gemini_call(model, prompt_text):
+def _gemini_call(model, parts, temperature=0.9):
     url = (f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?"
            + urllib.parse.urlencode({"key": os.environ["GEMINI_API_KEY"]}))
     body = json.dumps({
-        "contents": [{"role": "user", "parts": [{"text": prompt_text}]}],
-        "generationConfig": {"responseMimeType": "application/json", "temperature": 0.9},
+        "contents": [{"role": "user", "parts": parts}],
+        "generationConfig": {"responseMimeType": "application/json",
+                             "temperature": temperature},
     }).encode()
     req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
     for attempt in range(4):
@@ -148,8 +190,14 @@ def problems(d):
     s1 = d.get("scene1", "")
     if isinstance(s1, str) and len(s1.split()) > 12:
         out.append(f"scene1 has {len(s1.split())} words (max 10)")
-    if isinstance(d.get("title"), str) and len(d["title"]) > 100:
-        out.append("title too long")
+    if isinstance(d.get("title"), str):
+        if len(d["title"]) > 100:
+            out.append("title too long")
+        for h in recent_history(30):
+            if similarity(d["title"], h.get("title", "")) >= 0.5:
+                out.append(f"title is too similar to an earlier video ('{h['title']}'); lead with "
+                           "a different detail that is unique to this case")
+                break
     return out
 
 
@@ -199,6 +247,84 @@ def find_clip(queries, used_ids):
     return None, None
 
 
+VET_PROMPT = """You are the picture editor of a serious archaeology channel. For each scene
+below you get numbered still frames of candidate stock clips. Pick the clip that best fits
+the narration.
+Reject a clip if it would look wrong, silly or off-tone to a viewer reading that line: pets,
+cartoons, modern people, cars or buildings, tourists, bright cheerful scenes, a wrong
+landscape or era. A neutral, moody shot of the right landscape is fine; an unrelated one is not.
+If no candidate fits, use -1 and suggest a better 2-4 word stock search phrase.
+
+{scenes}
+
+Respond with ONLY raw JSON: {{"picks": [{{"scene": 1, "pick": 3, "better_query": ""}}, ...]}}"""
+
+
+def candidates(queries, used_ids, taken, limit=8):
+    """Up to `limit` unused clips as (link, thumbnail url)."""
+    out = []
+    for q in queries:
+        if not (q or "").strip():
+            continue
+        try:
+            vids = fetch_clips.pexels_search(q.strip(), per_page=30).get("videos", []) or []
+        except Exception as e:
+            print(f"[gen] pexels error for '{q}': {e}")
+            continue
+        for v in vids:
+            link = fetch_clips.pick_file(v)
+            if not link or not v.get("image"):
+                continue
+            ids = {str(v.get("id")), clip_id(link)}
+            if ids & used_ids or ids & taken:
+                continue
+            taken |= ids
+            out.append((link, v["image"]))
+            if len(out) >= limit:
+                return out
+    return out
+
+
+def thumb(url):
+    url = url.split("?")[0] + "?auto=compress&cs=tinysrgb&fit=crop&w=240&h=426"
+    req = urllib.request.Request(url, headers={"User-Agent": "tsc-render/1.0"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return r.read()
+
+
+def vet_clips(d, used_ids):
+    """Gemini looks at the candidate clips and picks one per scene (two rounds).
+    Without this, 'frozen mummy snow' returned a white dog playing in the snow.
+    Returns {scene index: link}; scenes it could not settle are left out."""
+    chosen, queries, taken = {}, {i: [d["queries"][i]] for i in range(4)}, set()
+    for _ in range(2):
+        todo = [i for i in range(4) if i not in chosen]
+        if not todo:
+            break
+        cands, images, text = {}, [], []
+        for i in todo:
+            cands[i] = candidates(queries[i], used_ids, taken)
+            text.append(f"Scene {i + 1}: {d[f'scene{i + 1}']}")
+            for n, (_, img) in enumerate(cands[i]):
+                try:
+                    images.append((f"Scene {i + 1}, clip {n}:", thumb(img)))
+                except Exception as e:
+                    print(f"[gen] thumbnail failed: {e}")
+        if not images:
+            break
+        ans = parse(gemini(VET_PROMPT.format(scenes="\n".join(text)), images, 0.2))
+        for p in ans.get("picks", []):
+            i, n = int(p.get("scene", 0)) - 1, int(p.get("pick", -1))
+            if i not in cands or i in chosen:
+                continue
+            if 0 <= n < len(cands[i]):
+                chosen[i] = cands[i][n][0]
+            else:
+                print(f"[gen] scene {i + 1}: no fitting clip for {queries[i]}")
+                queries[i] = [p.get("better_query") or "", d["keywords"]]
+    return chosen
+
+
 def main():
     for k in ("GEMINI_API_KEY", "PEXELS_API"):
         if not os.environ.get(k, "").strip():
@@ -212,8 +338,17 @@ def main():
     used = set(USED.read_text().split()) if USED.exists() else set()
     kw = d["keywords"] if isinstance(d["keywords"], str) else " ".join(d["keywords"])
     scenes = []
+    vetted, picks = True, {}
+    try:
+        picks = vet_clips({**d, "keywords": kw}, used)
+    except (Exception, SystemExit) as e:  # never lose the day's video over this
+        vetted = False
+        print(f"[gen] clip check skipped: {e}")
     for i in range(4):
-        link, q = find_clip([d["queries"][i], kw] + FALLBACKS, used)
+        if i in picks:
+            link, q = picks[i], "checked by Gemini"
+        else:  # rejected twice -> neutral mood shots only; check unavailable -> old behaviour
+            link, q = find_clip(FALLBACKS if vetted else [d["queries"][i], kw] + FALLBACKS, used)
         if not link:
             raise SystemExit(f"[gen] no clip found for scene {i + 1}")
         used.add(clip_id(link))

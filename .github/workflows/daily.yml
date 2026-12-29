@@ -12,16 +12,14 @@ name: daily-short
 # Timing: GitHub's scheduled runs can start hours late, so the video is rendered
 # early (23:00 TR, backup 02:00 TR) and the job then WAITS until the publish time
 # (repository variable PUBLISH_UTC, default "01:00" = 04:00 TR = 20:00 New York).
-# Two slots a day (Dec 2026): A publishes at PUBLISH_UTC (default 01:00 = 04:00 TR),
-# B at PUBLISH2_UTC (default 13:00 = 16:00 TR = 08:00 New York).
-# A run that finds a release published since 6 hours before its own slot's publish
-# time does nothing (no double posts; the other slot's video does not count).
+# One video a day, published at PUBLISH_UTC (default 01:00 = 04:00 TR = 20:00 New York).
+# The second daily slot was dropped on 29 Dec 2026: Meta's 17 Dec 2026 rule takes
+# monetization away from pages posting template content in high volume.
+# A run that finds a release published since 6 hours before the publish time does nothing.
 on:
   schedule:
-    - cron: "0 20 * * *"   # slot A 23:00 TR: render, then wait for PUBLISH_UTC (04:00 TR)
-    - cron: "0 23 * * *"   # slot A 02:00 TR: backup if the first one never fired
-    - cron: "0 8 * * *"    # slot B 11:00 TR: render, then wait for PUBLISH2_UTC (16:00 TR)
-    - cron: "0 10 * * *"   # slot B 13:00 TR: backup
+    - cron: "0 20 * * *"   # 23:00 TR: render, then wait for PUBLISH_UTC (04:00 TR)
+    - cron: "0 23 * * *"   # 02:00 TR: backup if the first one never fired
   workflow_dispatch:
     inputs:
       mode:
@@ -52,15 +50,9 @@ jobs:
           INPUT_MODE: ${{ inputs.mode }}
           VAR_MODE: ${{ vars.PIPELINE_MODE }}
           GH_TOKEN: ${{ github.token }}
-          CRON: ${{ github.event.schedule }}
-          PUB_A: ${{ vars.PUBLISH_UTC || '01:00' }}
-          PUB_B: ${{ vars.PUBLISH2_UTC || '13:00' }}
+          PUB: ${{ vars.PUBLISH_UTC || '01:00' }}
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then M="$INPUT_MODE"; else M="${VAR_MODE:-off}"; fi
-          case "$CRON" in
-            "0 8 * * *"|"0 10 * * *") PUB="$PUB_B" ;;
-            *) PUB="$PUB_A" ;;
-          esac
           NOW=$(date -u +%s)
           T=$(date -u -d "today $PUB" +%s)
           # rendered in the evening -> publish time is tomorrow
@@ -116,7 +108,7 @@ jobs:
       - name: Render
         if: steps.mode.outputs.mode != 'off'
         env:
-          MAX_MB: "7"   # Make free plan: 512 MB/month, 62 videos x 7 MB = 434 MB
+          MAX_MB: "14"   # Make free plan: 512 MB/month, 31 videos x 14 MB = 434 MB
         run: python3 render.py job.json out.mp4
 
       - name: Upload (dry run)
