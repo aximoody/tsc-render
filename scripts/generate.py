@@ -206,7 +206,9 @@ def write_script(topic):
     learn = ROOT / "prompts" / "learnings.txt"
     if learn.exists() and learn.read_text().strip():
         base += ("\n\nLESSONS FROM THIS CHANNEL'S OWN PERFORMANCE DATA (updated daily; follow them "
-                 "unless they conflict with a LOCKED rule, LOCKED rules always win):\n"
+                 "unless they conflict with a LOCKED rule, LOCKED rules always win. Lessons about a body, "
+                 "corpse or remains apply only if this topic has one; never add one to a ship, "
+                 "city or artifact story):\n"
                  + learn.read_text().strip())
     text, last = base, []
     for attempt in range(3):

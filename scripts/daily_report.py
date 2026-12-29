@@ -40,6 +40,7 @@ VIDEOS = ROOT / "state" / "videos.json"
 LEARN = ROOT / "prompts" / "learnings.txt"
 TOPICS = ROOT / "prompts" / "topics.txt"
 QUEUE = ROOT / "state" / "topic_queue.txt"
+RESUME = "2027-01-02"  # Make quota ran out on 29 Dec 2026; first new video on this date (TR)
 QUEUE_LEN = 14  # two weeks; near-copies of recent videos get postponed
 
 
@@ -236,6 +237,8 @@ def bar(frac, width=10):
 # ---------------------------------------------------------------- checks
 def health(vids):
     ok, lines = True, []
+    if TODAY < RESUME:  # planned pause: no false alarm e-mails
+        return True, [f"⏸️ Planlı ara: Make kotası doldu, yeni videolar {RESUME[8:]}.{RESUME[5:7]} 04:00'te başlıyor."]
     runs = gh("api", f"repos/{REPO}/actions/workflows/daily.yml/runs?per_page=5&event=schedule")
     since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
     run = next((r for r in runs.get("workflow_runs", []) if r["created_at"] >= since), None)
@@ -462,7 +465,7 @@ def render(ok, lines, vids, fb, money, analysis, les, exp, queue):
     if queue:
         out += ["### 📅 Sıradaki konular", "", "| Gün | Saat | Konu |", "|:---:|:---:|---|"]
         for i, t in enumerate(queue):
-            day = d + dt.timedelta(days=i + 1)
+            day = max(d + dt.timedelta(days=1), dt.date.fromisoformat(RESUME)) + dt.timedelta(days=i)
             out.append(f"| {day.day:02d}.{day.month:02d} | 04:00 | {t} |")
         out.append("")
     if not fb:
@@ -511,7 +514,7 @@ def main():
     if fb:
         if any(r["published"] == TODAY for r in fb["reels"]):
             lines.append("✅ Facebook: bugünkü reel yayında")
-        else:
+        elif TODAY >= RESUME:
             ok = False
             lines.append("❌ Facebook'ta bugün yeni reel yok (Make 2. senaryoyu kontrol et).")
 
