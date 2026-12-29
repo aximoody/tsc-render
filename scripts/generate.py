@@ -40,8 +40,8 @@ USED = ROOT / "state" / "used_clips.txt"
 HISTORY = ROOT / "state" / "history.jsonl"
 KEYS = ["title", "description", "tags", "scene1", "scene2", "scene3", "scene4",
         "voiceover", "keywords", "queries"]
-FALLBACKS = ["dark fog night", "old ruins mist", "stormy sea", "abandoned building",
-             "candle dark room", "snowy mountains night"]
+FALLBACKS = ["old stone ruins mist", "dark misty forest", "stormy sea waves",
+             "dark clouds mountains"]  # nature/ruins only: "dark fog night" returned city traffic
 
 
 STOP = {"the", "of", "a", "an", "in", "at", "with", "and", "on", "from", "to", "its",
@@ -251,15 +251,18 @@ def find_clip(queries, used_ids):
 
 VET_PROMPT = """You are the picture editor of a serious archaeology channel. For each scene
 below you get numbered still frames of candidate stock clips. Pick the clip that best fits
-the narration.
+the narration. No stock clip will show the actual find (a mummy, skeleton, artifact), so
+judge PLACE and MOOD only: a clip of the right kind of place for this story is a good fit.
+Story setting: {setting}
 Reject a clip if it would look wrong, silly or off-tone to a viewer reading that line: pets,
 cartoons, modern people, cars or buildings, tourists, bright cheerful scenes, a wrong
-landscape or era. A neutral, moody shot of the right landscape is fine; an unrelated one is not.
+landscape or era.
+"pick" is the best clip; "also_fit" lists every other clip number that also fits this story.
 If no candidate fits, use -1 and suggest a better 2-4 word stock search phrase.
 
 {scenes}
 
-Respond with ONLY raw JSON: {{"picks": [{{"scene": 1, "pick": 3, "better_query": ""}}, ...]}}"""
+Respond with ONLY raw JSON: {{"picks": [{{"scene": 1, "pick": 3, "also_fit": [0, 5], "better_query": ""}}, ...]}}"""
 
 
 def candidates(queries, used_ids, taken, limit=8):
@@ -298,7 +301,8 @@ def vet_clips(d, used_ids):
     """Gemini looks at the candidate clips and picks one per scene (two rounds).
     Without this, 'frozen mummy snow' returned a white dog playing in the snow.
     Returns {scene index: link}; scenes it could not settle are left out."""
-    chosen, queries, taken = {}, {i: [d["queries"][i]] for i in range(4)}, set()
+    chosen, spare, taken = {}, [], set()
+    queries = {i: [d["queries"][i]] for i in range(4)}
     for _ in range(2):
         todo = [i for i in range(4) if i not in chosen]
         if not todo:
@@ -314,16 +318,24 @@ def vet_clips(d, used_ids):
                     print(f"[gen] thumbnail failed: {e}")
         if not images:
             break
-        ans = parse(gemini(VET_PROMPT.format(scenes="\n".join(text)), images, 0.2))
+        ans = parse(gemini(VET_PROMPT.format(
+            scenes="\n".join(text), setting=f"{d.get('title', '')} / {d['keywords']}"), images, 0.2))
         for p in ans.get("picks", []):
             i, n = int(p.get("scene", 0)) - 1, int(p.get("pick", -1))
             if i not in cands or i in chosen:
                 continue
+            spare += [cands[i][int(x)][0] for x in p.get("also_fit") or []
+                      if 0 <= int(x) < len(cands[i]) and int(x) != n]
             if 0 <= n < len(cands[i]):
                 chosen[i] = cands[i][n][0]
             else:
                 print(f"[gen] scene {i + 1}: no fitting clip for {queries[i]}")
-                queries[i] = [p.get("better_query") or "", d["keywords"]]
+                queries[i] = [d["keywords"], p.get("better_query") or ""]
+        # a second good shot of the right place beats an unrelated clip
+        for i in [i for i in range(4) if i not in chosen]:
+            if spare:
+                chosen[i] = spare.pop(0)
+                print(f"[gen] scene {i + 1}: using another approved clip")
     return chosen
 
 
@@ -349,8 +361,8 @@ def main():
     for i in range(4):
         if i in picks:
             link, q = picks[i], "checked by Gemini"
-        else:  # rejected twice -> neutral mood shots only; check unavailable -> old behaviour
-            link, q = find_clip(FALLBACKS if vetted else [d["queries"][i], kw] + FALLBACKS, used)
+        else:  # nothing approved: the story's own setting first
+            link, q = find_clip(([kw] if vetted else [d["queries"][i], kw]) + FALLBACKS, used)
         if not link:
             raise SystemExit(f"[gen] no clip found for scene {i + 1}")
         used.add(clip_id(link))
