@@ -5,7 +5,8 @@ Publish a finished video straight to Facebook Reels and Instagram Reels (no Make
   publish_meta.py check             verify token, permissions and accounts; posts nothing
   publish_meta.py live VIDEO_URL    publish using job.json (caption) + payload.json (hashtags)
 
-VIDEO_URL must be public (GitHub release asset). The two platforms are independent:
+Facebook gets out.mp4 uploaded directly; Instagram fetches VIDEO_URL, which must be
+public (GitHub release asset). The two platforms are independent:
 one failing does not stop the other, but the script exits 1 so the run turns red.
 Never retries a publish call: a lost answer could otherwise mean a double post.
 
@@ -61,11 +62,13 @@ def wait(what, probe, minutes=10):
     raise RuntimeError(f"{what}: still processing after {minutes} min")
 
 
-def facebook(video_url, caption):
+def facebook(_video_url, caption):
     s = graph(f"{PAGE}/video_reels", "POST", upload_phase="start")
     vid = s["video_id"]
-    call(urllib.request.Request(s["upload_url"], data=b"", method="POST", headers={
-        "Authorization": f"OAuth {TOKEN}", "file_url": video_url}))
+    data = Path("out.mp4").read_bytes()
+    call(urllib.request.Request(s["upload_url"], data=data, method="POST", headers={
+        "Authorization": f"OAuth {TOKEN}", "offset": "0", "file_size": str(len(data)),
+        "Content-Type": "application/octet-stream"}))
     graph(f"{PAGE}/video_reels", "POST", upload_phase="finish", video_id=vid,
           video_state="PUBLISHED", description=caption)
 

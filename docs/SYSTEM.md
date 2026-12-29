@@ -114,3 +114,5 @@ Facebook + YouTube verisi ──► Gemini analizi (08:00)
 - **Günde tek video (04:00 TR).** Meta'nın 17 Aralık 2026 tarihli kuralı, şablonla seri üretilen içeriği para kazanma dışında bırakıyor.
 - **Klip kontrolü:** Gemini aday kliplerin karelerine bakar, uymayanı eler (`vet_clips`, generate.py).
 - **Tekrar engeli:** Son 14 videoya benzeyen konu ertelenir, son 30 başlığa benzeyen başlık reddedilir.
+- **Facebook ve Instagram artık GitHub'dan yükleniyor** (`scripts/publish_meta.py`), Make yalnızca YouTube'a yüklüyor. İzin kontrolü: Actions → `meta-check` (hiçbir şey paylaşmaz).
+- `tsc-insights` uygulaması yayında (Live). Ek izinler: `pages_manage_posts`, `instagram_basic`, `instagram_content_publish`.

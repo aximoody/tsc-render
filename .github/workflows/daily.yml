@@ -67,12 +67,6 @@ jobs:
               M=off
             fi
           fi
-          # Make's data quota ran out on 29 Dec 2026 and resets 1 Jan 2027 07:51 UTC. Videos
-          # made before that would pile up in the webhook queue and post all at once.
-          if [ "${{ github.event_name }}" = "schedule" ] && [ "$NOW" -lt "$(date -u -d '2027-01-01 07:55' +%s)" ]; then
-            echo "::notice::Make quota exhausted until 1 Jan 07:51 UTC; skipping."
-            M=off
-          fi
           echo "mode=$M" >> "$GITHUB_OUTPUT"
           echo "::notice::mode=$M publish_at=$(date -u -d @$T +%H:%M) UTC"
 
@@ -147,12 +141,26 @@ jobs:
           URL=$(gh release view "$TAG" --json assets --jq '.assets[] | select(.name=="out.mp4") | .url')
           echo "video_url=$URL" >> "$GITHUB_OUTPUT"
 
-      - name: Notify Make (upload scenario)
+      - name: Publish to Facebook + Instagram
+        id: meta
+        if: steps.mode.outputs.mode == 'live'
+        continue-on-error: true   # YouTube and state must still go through; reported at the end
+        env:
+          FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
+          FB_PAGE_TOKEN: ${{ secrets.FB_PAGE_TOKEN }}
+        run: python3 scripts/publish_meta.py live "${{ steps.publish.outputs.video_url }}"
+
+      - name: Notify Make (YouTube only)
         if: steps.mode.outputs.mode == 'live'
         env:
           CALLBACK: ${{ secrets.MAKE_CALLBACK_URL }}
           VIDEO_URL: ${{ steps.publish.outputs.video_url }}
         run: |
+          # Make's data quota ran out on 29 Dec 2026 and resets 1 Jan 2027 07:51 UTC. Videos sent
+          # before that would pile up in its queue and hit YouTube all at once.
+          if [ "$(date -u +%s)" -lt "$(date -u -d '2027-01-01 07:55' +%s)" ]; then
+            echo "::notice::Make quota exhausted until 1 Jan 07:51 UTC; YouTube skipped."; exit 0
+          fi
           if [ -z "$CALLBACK" ]; then echo "::error::MAKE_CALLBACK_URL secret is not set"; exit 1; fi
           jq -n --arg video_url "$VIDEO_URL" \
                 --arg title "$(jq -r .title job.json)" \
@@ -169,3 +177,7 @@ jobs:
           git add state/ prompts/topics.txt
           git commit -m "Daily: $(jq -r .title job.json)" || exit 0
           git push
+
+      - name: Report Facebook/Instagram failure
+        if: steps.meta.outcome == 'failure'
+        run: echo "::error::Facebook or Instagram publish failed, see the step above"; exit 1

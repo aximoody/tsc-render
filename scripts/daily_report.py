@@ -40,7 +40,8 @@ VIDEOS = ROOT / "state" / "videos.json"
 LEARN = ROOT / "prompts" / "learnings.txt"
 TOPICS = ROOT / "prompts" / "topics.txt"
 QUEUE = ROOT / "state" / "topic_queue.txt"
-RESUME = "2027-01-02"  # Make quota ran out on 29 Dec 2026; first new video on this date (TR)
+RESUME = "2026-12-30"  # production paused on 29 Dec 2026, resumed on this date (TR)
+YT_RESUME = "2027-01-02"  # Make quota (YouTube upload) resets 1 Jan 2027 10:51 TR
 QUEUE_LEN = 14  # two weeks; near-copies of recent videos get postponed
 
 
@@ -237,8 +238,6 @@ def bar(frac, width=10):
 # ---------------------------------------------------------------- checks
 def health(vids):
     ok, lines = True, []
-    if TODAY < RESUME:  # planned pause: no false alarm e-mails
-        return True, [f"⏸️ Planlı ara: Make kotası doldu, yeni videolar {RESUME[8:]}.{RESUME[5:7]} 04:00'te başlıyor."]
     runs = gh("api", f"repos/{REPO}/actions/workflows/daily.yml/runs?per_page=5&event=schedule")
     since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
     run = next((r for r in runs.get("workflow_runs", []) if r["created_at"] >= since), None)
@@ -265,6 +264,8 @@ def health(vids):
     today_v = [v for v in vids if v["published"][:10] == TODAY]
     if today_v:
         lines.append(f"✅ YouTube: [{today_v[0]['title']}]({today_v[0]['url']})")
+    elif TODAY < YT_RESUME:
+        lines.append("⏸️ YouTube: planlı ara, Make kotası 1 Ocak'ta açılıyor (ilk video 02.01).")
     else:
         ok = False
         lines.append("❌ YouTube'da bugün yeni video yok (Make 2. senaryoyu kontrol et).")
@@ -516,7 +517,7 @@ def main():
             lines.append("✅ Facebook: bugünkü reel yayında")
         elif TODAY >= RESUME:
             ok = False
-            lines.append("❌ Facebook'ta bugün yeni reel yok (Make 2. senaryoyu kontrol et).")
+            lines.append("❌ Facebook'ta bugün yeni reel yok (GitHub `daily-short` loguna bak).")
 
     money = None
     if fb:
