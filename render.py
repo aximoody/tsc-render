@@ -221,22 +221,37 @@ def build_audio(total_dur, music, voiceover, out_path):
     return out_path
 
 
+def media_duration(path):
+    return float(run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                      "-of", "csv=p=0", path]).stdout.strip())
+
+
 def mux(video, ass, audio, out_path):
     ass_esc = ass.replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
-    run([
-        "ffmpeg", "-y",
-        "-i", video, "-i", audio,
-        # No permanent "SUBSCRIBE" box: wrong word on Facebook/Instagram and it
-        # cluttered the first frame.
-        "-vf", f"subtitles='{ass_esc}'",
-        "-map", "0:v:0", "-map", "1:a:0",
-        "-c:v", "libx264", "-preset", "medium", "-crf", "19",
-        "-pix_fmt", "yuv420p", "-r", str(FPS),
-        "-c:a", "aac", "-b:a", "160k",
-        "-movflags", "+faststart",
-        "-shortest",
-        out_path,
-    ])
+    # No permanent "SUBSCRIBE" box: wrong word on Facebook/Instagram and it
+    # cluttered the first frame.
+    src = ["ffmpeg", "-y", "-i", video, "-i", audio,
+           "-vf", f"subtitles='{ass_esc}'", "-map", "0:v:0"]
+    enc = ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", str(FPS)]
+    tail = ["-map", "1:a:0", "-c:a", "aac", "-b:a", "160k",
+            "-movflags", "+faststart", "-shortest", out_path]
+    run(src + enc + ["-preset", "medium", "-crf", "19"] + tail)
+
+    # Make's free plan allows 512 MB of data transfer a month and every published
+    # video costs its own file size (limit hit on 29 Dec 2026: nothing was posted).
+    # MAX_MB re-encodes anything bigger in two passes to fit under the cap.
+    max_mb = float(os.environ.get("MAX_MB") or 0)
+    size = os.path.getsize(out_path) / 1048576
+    if max_mb and size > max_mb:
+        kbps = int(max_mb * 0.96 * 8388.608 / media_duration(out_path)) - 128
+        tail[tail.index("160k")] = "128k"
+        two = enc + ["-preset", "slow", "-b:v", f"{kbps}k",
+                     "-maxrate", f"{kbps * 2}k", "-bufsize", f"{kbps * 4}k",
+                     "-passlogfile", os.path.join(os.path.dirname(audio), "x264")]
+        run(src + two + ["-pass", "1", "-an", "-f", "null", os.devnull])
+        run(src + two + ["-pass", "2"] + tail)
+        new = os.path.getsize(out_path) / 1048576
+        print(f"[render] size {size:.1f} MB -> {new:.1f} MB (cap {max_mb:g} MB, video {kbps}k)")
     return out_path
 
 

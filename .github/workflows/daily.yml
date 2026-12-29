@@ -75,6 +75,12 @@ jobs:
               M=off
             fi
           fi
+          # Make's data quota ran out on 29 Dec 2026 and resets 1 Jan 2027 07:51 UTC. Videos
+          # made before that would pile up in the webhook queue and post all at once.
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "$NOW" -lt "$(date -u -d '2027-01-01 07:55' +%s)" ]; then
+            echo "::notice::Make quota exhausted until 1 Jan 07:51 UTC; skipping."
+            M=off
+          fi
           echo "mode=$M" >> "$GITHUB_OUTPUT"
           echo "::notice::mode=$M publish_at=$(date -u -d @$T +%H:%M) UTC"
 
@@ -109,6 +115,8 @@ jobs:
 
       - name: Render
         if: steps.mode.outputs.mode != 'off'
+        env:
+          MAX_MB: "7"   # Make free plan: 512 MB/month, 62 videos x 7 MB = 434 MB
         run: python3 render.py job.json out.mp4
 
       - name: Upload (dry run)
