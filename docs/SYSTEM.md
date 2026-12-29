@@ -107,3 +107,10 @@ Facebook + YouTube verisi ──► Gemini analizi (08:00)
 3. ~~Para kazanma takibi~~ ✔ (her sabahki raporda; Facebook "İçeriklerden Para Kazanma" şartları: 10.000 takipçi + 28 günde 150.000 görüntüleme)
 4. ~~Instagram açıklaması~~ ✔ (etiketler artık `#Etiket` biçiminde; Make'e dokunulmadı)
 5. ~~Facebook "Yapılacaklar"~~ ✔ (yalnızca mesaj/yorumlar; yorumlar otomatik yanıtlanıyor)
+
+## 9. 29 Aralık 2026 değişiklikleri
+
+- **Make kotası:** Ücretsiz plan ayda 512 MB veri taşır, her video kendi boyutu kadar harcar. Kota 29 Aralık'ta doldu, 1 Ocak 10:51 TR'de sıfırlanır. Videolar en fazla 14 MB (`MAX_MB`, daily.yml).
+- **Günde tek video (04:00 TR).** Meta'nın 17 Aralık 2026 tarihli kuralı, şablonla seri üretilen içeriği para kazanma dışında bırakıyor.
+- **Klip kontrolü:** Gemini aday kliplerin karelerine bakar, uymayanı eler (`vet_clips`, generate.py).
+- **Tekrar engeli:** Son 14 videoya benzeyen konu ertelenir, son 30 başlığa benzeyen başlık reddedilir.
