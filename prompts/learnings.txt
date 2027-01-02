@@ -1,9 +1,9 @@
-- Open Scene 1 with an active physical verb describing the discovery or state of the central artifact or body.
-- State the physical posture or resting position of the corpse directly in Scene 1.
-- Highlight a preserved biological feature like hair, brain, or skin in Scene 2.
-- Name the anatomical trauma or concrete discovery directly in the title without sensational adjectives.
-- Keep total video duration strictly between 20 and 22 seconds to maximize full watch percentage.
-- Ban passive voice and generic phrases like 'archaeologists discovered' from the script and opening caption.
-- Feature a specific preserving medium like glacial ice, peat, or cavern water in the opening hook.
+- Open Scene 1 with an active physical verb describing the condition or discovery of the subject.
+- State the exact physical posture of the remains or position of the central artifact in Scene 1.
+- Detail a preserved physical anomaly or distinctive structural feature in Scene 2.
+- Name the concrete discovery or physical trauma directly in the title without sensational adjectives.
+- Keep total video duration strictly between 20 and 22 seconds to maximize completion rate.
+- Ban passive voice and generic phrases like 'archaeologists discovered' from the script.
+- Feature the specific environmental medium like deep water, volcanic ash, or permafrost in the opening hook.
 - Frame the closing question around a concrete physical anomaly rather than vague historical motives.
-EXPERIMENT FOR THIS VIDEO: Begin Scene 1 with a strong action verb directly describing the physical state of the artifact or body.
+EXPERIMENT FOR THIS VIDEO: Open Scene 1 by stating an exact physical measurement or depth before revealing the central discovery.
